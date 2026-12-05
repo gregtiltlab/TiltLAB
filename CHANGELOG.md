@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased: validation report (v0.4 roadmap item)
+
+- New: docs/validation.md compares TiltLab with published data (test-stand propeller data, three
+  aircraft hover cases, one measured cruise case, two commercial spec sheets).
+- New: validation/run_validation.py reproduces every number in the report. No model was changed.
+- Docs: physics-model.md section 10 (formulas used only for validation) and a summary under
+  "Validation plan".
+- Tests: test_validation.py (hand checks of the validation formulas).
+
 ## 0.2.0
 
 - New: `Propeller` reads UIUC static and wind-tunnel files and finds the RPM for a required thrust.

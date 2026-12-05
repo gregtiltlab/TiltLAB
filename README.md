@@ -51,6 +51,10 @@ All equations, assumptions and their limits are documented in
 [docs/physics-model.md](docs/physics-model.md). The methodology is open on purpose:
 engineers should be able to check every number.
 
+A first comparison with published drone data is in [docs/validation.md](docs/validation.md)
+(`python validation/run_validation.py` reproduces it). Short version: with default inputs,
+TiltLab underestimates quadplane hover power by roughly 10–20 %.
+
 ## Roadmap
 
 - v0.1  Physics core
