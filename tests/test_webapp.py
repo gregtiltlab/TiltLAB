@@ -83,3 +83,89 @@ def test_notes_flag_tiltwing_guesses():
                          with_band=False).notes
     assert any("NOT VALIDATED" in n for n in notes)
     assert any("Tiltwing" in n for n in notes)
+
+
+# ---------------------------------------------------------------- propeller data in the UI layer
+
+from pathlib import Path  # noqa: E402
+
+from webapp.scenario import (SWEEPS, pack_specific_energy, propulsor_spec,  # noqa: E402
+                             rpm_from_filename, sweep)
+
+DATA = Path(__file__).parent / "data"
+
+
+def _data_spec(d_in=15.0, kv=400.0):
+    return propulsor_spec(name="synthetic", diameter_in=d_in,
+                          static_text=(DATA / "synthetic_static.txt").read_text(),
+                          performance=[{"rpm": 5000, "text": (DATA / "synthetic_5000.txt").read_text()}],
+                          kv=kv, rm=0.08, i0=0.7, motor_mass_kg=0.15)
+
+
+def test_rpm_from_uiuc_filename():
+    assert rpm_from_filename("apcsp_10x7_2656rd_4018.txt") == 4018
+    assert rpm_from_filename("apcsp_10x7_static_2654rd.txt") is None
+
+
+def test_data_model_matches_core_propulsor():
+    s = _s(propulsion_model="data", lift_data=_data_spec(), cruise_data=_data_spec(13.0, 600.0),
+           mission=[{"type": "hover", "duration_s": 30}, {"type": "cruise", "distance_m": 5000}])
+    r = run_scenario(s, with_band=False)
+    assert r.ok, r.error
+    ac = build_aircraft(s)
+    assert ac.lift_propulsor is not None and ac.lift_rotor is None
+    assert isclose(r.segments[0]["power [W]"], ac.vtol_power(0.0)[0])
+    assert "rpm" in r.segments[0]["note"]
+    assert any("UIUC" in n for n in r.notes)
+
+
+def test_data_model_requires_files():
+    r = run_scenario(_s(propulsion_model="data"), with_band=False)
+    assert not r.ok and "no lift propeller data" in r.error
+    r = run_scenario(_s(propulsion_model="data", lift_data=propulsor_spec()), with_band=False)
+    assert not r.ok and "static" in r.error
+
+
+# ---------------------------------------------------------------- design sweeps
+
+def test_battery_sweep_keeps_specific_energy_and_reproduces_nominal():
+    s = _s()
+    e = pack_specific_energy(s)              # 6 * 3.7 * 16 / 1.7 = 208.9 Wh/kg
+    assert isclose(e, 6 * 3.7 * 16 / 1.7)
+    rows = sweep(s, "battery_mass_kg", [1.7], n_steps=40)
+    nominal = run_scenario(s, with_band=False)
+    assert isclose(rows[0]["max cruise range [km]"], nominal.totals["max cruise range [km]"],
+                   rel_tol=1e-6)
+
+
+def test_battery_sweep_trade_off():
+    # more battery -> more energy, but hover power rises with W^1.5
+    rows = sweep(_s(), "battery_mass_kg", [1.0, 2.0, 4.0])
+    hp = [r["hover power [W]"] for r in rows]
+    assert hp[0] < hp[1] < hp[2]
+    m = [r["total mass [kg]"] for r in rows]
+    av = DEFAULT_SCENARIO["avionics_power_w"]          # constant, not scaled with weight
+    assert isclose((hp[2] - av) / (hp[0] - av), (m[2] / m[0]) ** 1.5, rel_tol=1e-6)  # P ~ W^1.5
+
+
+def test_cruise_speed_sweep_minimum_is_best_range_speed():
+    s = _s()
+    v_br = build_aircraft(s).best_range_speed()
+    rows = sweep(s, "cruise_speed_ms", [v_br - 1.0, v_br, v_br + 1.0])
+    e = [r["energy per km [Wh/km]"] for r in rows]
+    assert e[1] < e[0] and e[1] < e[2]
+
+
+def test_wing_sweep_adds_wing_mass():
+    rows = sweep(_s(), "wing_area_m2", [0.45, 0.65], wing_areal_mass_kg_m2=2.0)
+    assert isclose(rows[1]["total mass [kg]"] - rows[0]["total mass [kg]"], 0.4)
+
+
+def test_every_sweep_has_a_lesson():
+    assert all(v["lesson"] and v["label"] for v in SWEEPS.values())
+
+
+def test_sweep_explains_infeasible_points():
+    # 0.5 kg battery: 0.5 * 208.9 / 22.2 = 4.7 Ah -> 3C limit 14.1 A, hover needs ~25 A
+    row = sweep(_s(), "battery_mass_kg", [0.5])[0]
+    assert not row["feasible"] and "C-rate" in row["why not feasible"]

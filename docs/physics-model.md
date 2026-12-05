@@ -301,7 +301,7 @@ Forces of each part: drag along the local flow, lift perpendicular to it, with d
 ½ρ|u|²·S_part. The rest of the aircraft: ½ρV²S·C_D0 backwards (conservative: C_D0 also contains
 the wing's own profile drag).
 
-**Solving.** Unknowns δ and T. For a given δ, T follows from the vertical balance (bisection).
+**Solving.** Unknowns δ and T. For a given δ, T follows from the vertical balance (Illinois method, a safeguarded regula falsi).
 For every δ = 0…105° (1° steps, plus the exact boundary tilts found by bisection) the resulting
 acceleration a(δ) = F_x/m is computed. Candidates are the tilts where |a| lies between the
 requested value and 2× it (**GUESS**: `TILTWING_ACCEL_RANGE`). The wing force is not monotonic

@@ -8,6 +8,11 @@
 - New: `webapp/scenario.py`, the UI-independent layer (plain dicts in and out). Core unchanged.
 - Optional dependency group `web` (Streamlit); the core package still has no dependencies.
 - Tests: tests/test_webapp.py (scenario layer; Streamlit not needed).
+- Web UI: UIUC propeller files + motor model selectable ("Propulsion model"); RPM read from the
+  wind-tunnel file name.
+- Web UI: "Design sweep" page (battery mass, wing area, rotor diameter, cruise speed) with a
+  one-paragraph lesson per parameter and the reason when a point is not feasible.
+- Faster tiltwing transition (~6.5x): Illinois method instead of bisection for the thrust balance.
 
 ## 0.3.0
 

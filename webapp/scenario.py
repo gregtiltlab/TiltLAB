@@ -13,9 +13,13 @@ interval (see UNCERTAINTY below and docs/physics-model.md).
 from __future__ import annotations
 
 import copy
+import re
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 
-from tiltlab import Battery, Rotor, Wing
+from tiltlab import (Battery, Motor, Propeller, Propulsor, Rotor, Wing, load_uiuc_performance,
+                     load_uiuc_static)
 from tiltlab.aero import min_drag_speed, stall_speed
 from tiltlab.mission import (Aircraft, Climb, Cruise, Hover, Loiter, Transition,
                              max_cruise_range_m, run_mission)
@@ -51,6 +55,12 @@ DEFAULT_SCENARIO: dict = {
     "altitude_m": 0.0,
     "delta_isa_k": 0.0,
     "download_fraction": 0.0,
+    # Propulsion model: "simple" (FM + constant efficiencies, v0.1) or "data" (UIUC propeller
+    # files + motor model, v0.2). With "data", lift_data (and cruise_data for a quadplane) hold
+    # the file texts and motor constants; see propulsor_spec() for the fields.
+    "propulsion_model": "simple",
+    "lift_data": None,
+    "cruise_data": None,
     "mission": [
         {"type": "climb", "name": "Take-off climb", "height_m": 30.0, "rate_ms": 2.0},
         {"type": "transition", "name": "Transition out", "direction": "out", "accel_ms2": 1.5},
@@ -95,6 +105,43 @@ def _segment(spec: dict):
     raise ValueError(f"unknown segment type {t!r}; use one of {SEGMENT_TYPES}")
 
 
+def propulsor_spec(name="propeller", diameter_in=15.0, static_text="", performance=None,
+                   kv=400.0, rm=0.08, i0=0.7, max_current=None, motor_mass_kg=None,
+                   eta_esc=0.95) -> dict:
+    """JSON-friendly description of a propulsor. performance: list of {"rpm": .., "text": ..}."""
+    return {"name": name, "diameter_in": diameter_in, "static_text": static_text,
+            "performance": performance or [], "kv": kv, "rm": rm, "i0": i0,
+            "max_current": max_current, "motor_mass_kg": motor_mass_kg, "eta_esc": eta_esc}
+
+
+def rpm_from_filename(filename: str) -> float | None:
+    """UIUC wind-tunnel files end in _<rpm>.txt, e.g. apcsp_10x7_2656rd_4018.txt -> 4018."""
+    m = re.search(r"_(\d{3,5})\.txt$", filename)
+    return float(m.group(1)) if m else None
+
+
+def _load_text(loader, text: str, *args):
+    """The core loaders read files; write the uploaded text to a temporary file first."""
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "uiuc.txt"
+        f.write_text(text)
+        return loader(f, *args)
+
+
+def build_propulsor(spec: dict) -> Propulsor:
+    if not spec.get("static_text"):
+        raise ValueError(f"{spec.get('name', 'propeller')}: no static UIUC file loaded")
+    static = _load_text(load_uiuc_static, spec["static_text"])
+    perf = [_load_text(load_uiuc_performance, p["text"], float(p["rpm"]))
+            for p in spec.get("performance", [])]
+    prop = Propeller.from_inches(spec["name"], float(spec["diameter_in"]), static, perf)
+    mc = spec.get("max_current")
+    mm = spec.get("motor_mass_kg")
+    motor = Motor(float(spec["kv"]), float(spec["rm"]), float(spec["i0"]),
+                  max_current_a=float(mc) if mc else None, mass_kg=float(mm) if mm else None)
+    return Propulsor(prop, motor, float(spec.get("eta_esc", 0.95)))
+
+
 def build_aircraft(s: dict) -> Aircraft:
     cfg = s["configuration"]
     battery = Battery(int(s["cells_series"]), float(s["capacity_ah"]),
@@ -110,8 +157,18 @@ def build_aircraft(s: dict) -> Aircraft:
     if cfg == "quadplane" and s.get("cruise_prop_diameter_in"):
         cruise_rotor = Rotor.from_inches(float(s["cruise_prop_diameter_in"]),
                                          float(s["cruise_prop_fm"]))
+    props = {}
+    if s.get("propulsion_model") == "data":
+        if not s.get("lift_data"):
+            raise ValueError("propeller-data model chosen but no lift propeller data loaded")
+        props["lift_propulsor"] = build_propulsor(s["lift_data"])
+        if cfg == "quadplane":
+            if not s.get("cruise_data"):
+                raise ValueError("quadplane with propeller data needs cruise propeller data too")
+            props["cruise_propulsor"] = build_propulsor(s["cruise_data"])
+        rotor = None
     return Aircraft(
-        configuration=cfg, **mass,
+        configuration=cfg, **mass, **props,
         n_lift_rotors=int(s["n_rotors"]), lift_rotor=rotor, cruise_rotor=cruise_rotor,
         wing=Wing(float(s["wing_area_m2"]), float(s["aspect_ratio"]), float(s["cd0"]),
                   float(s["oswald"]), float(s["cl_max"])),
@@ -167,11 +224,23 @@ def _run_core(s: dict):
 
 def model_notes(s: dict) -> list[str]:
     """Plain-language list of what is temporary, guessed or unvalidated for this scenario."""
-    notes = [
-        "NOT VALIDATED: low-fidelity conceptual-design models. Do not use for flight-safety decisions.",
-        "Rotors: momentum theory with a fixed figure of merit (v0.1 model). Measured propeller "
-        "data (UIUC) and the motor model are available in the Python API, not yet in this UI.",
-        "Battery: constant voltage, no sag or temperature effects; motor and ESC efficiencies constant.",
+    notes = ["NOT VALIDATED: low-fidelity conceptual-design models. Do not use for flight-safety "
+             "decisions."]
+    if s.get("propulsion_model") == "data":
+        notes += [
+            "Propulsion: measured UIUC propeller data + first-order motor model (Kv, R_m, I_0). "
+            "TEMPORARY: nearest-RPM wind-tunnel table (no interpolation between RPMs), constant "
+            "I_0, R_m and ESC efficiency; voltage check uses the NOMINAL pack voltage (optimistic).",
+            "Uncertainty band: the figure-of-merit and propeller-efficiency variations do not apply "
+            "to propellers described by data; only the C_D0 variation acts.",
+            "Transition with data: axial data + momentum-theory correction for the in-plane flow "
+            "(physics-model.md 6.6).",
+        ]
+    else:
+        notes.append("Rotors: momentum theory with a fixed figure of merit (v0.1 model), "
+                     "constant motor, ESC and propeller efficiencies.")
+    notes += [
+        "Battery: constant voltage, no sag or temperature effects.",
         "Transition: quasi-steady force balance, constant altitude, no pitch dynamics or tilt-rate limit.",
         f"GUESS: blade tip speed {s['tip_speed_ms']:.0f} m/s (only affects the transition, slightly).",
     ]
@@ -236,3 +305,107 @@ def run_scenario(s: dict, with_band: bool = True) -> ScenarioResult:
                 band[case] = {"error": str(e)}
     return ScenarioResult(True, None, aircraft, segments, totals, list(res.warnings), band,
                           transitions, model_notes(s))
+
+
+# ---------------------------------------------------------------- design sweeps
+
+SWEEPS = {
+    "battery_mass_kg": dict(
+        label="Battery mass [kg]",
+        lesson="A heavier battery stores more energy, but every extra kilogram must also be lifted "
+               "in hover, where power grows with W^1.5. Range first rises, then flattens and can "
+               "even fall: past some point the battery mostly carries itself."),
+    "wing_area_m2": dict(
+        label="Wing area [m²]",
+        lesson="A bigger wing lowers the stall speed and the induced drag, but adds zero-lift drag "
+               "(C_D0 is referred to S, so ½ρV²S·C_D0 grows with S) and, if you give a wing areal "
+               "mass, also weight. The best-range speed drops as S grows, so cruise takes longer."),
+    "rotor_diameter_in": dict(
+        label="Lift rotor diameter [in]",
+        lesson="Larger rotors lower the disk loading T/A, so hover power drops roughly with 1/D "
+               "(P_ideal = T^1.5 / √(2ρA)). The model does not add the extra drag and mass of larger "
+               "rotors and booms in cruise; judge that yourself. Simple propulsion model only."),
+    "cruise_speed_ms": dict(
+        label="Cruise speed [m/s]",
+        lesson="Energy per kilometre is P/V. At low speed induced drag dominates, at high speed "
+               "zero-lift drag. The minimum lies at the best-range speed, slightly above the "
+               "minimum-drag speed V_md when avionics draw constant power."),
+}
+
+
+def _with_battery_mass(s: dict, m_bat: float, specific_energy_wh_kg: float) -> dict:
+    """Scenario with battery mass m_bat; capacity follows from the pack specific energy."""
+    out = copy.deepcopy(s)
+    if out["mass_mode"] == "total":                     # convert: everything else = airframe
+        out["airframe_mass_kg"] = float(s["mass_kg"]) - float(s["battery_mass_kg"])
+        out["payload_kg"] = 0.0
+        out["mass_mode"] = "budget"
+    out["battery_mass_kg"] = m_bat
+    v_pack = int(out["cells_series"]) * float(out["cell_nominal_v"])
+    out["capacity_ah"] = m_bat * specific_energy_wh_kg / v_pack
+    return out
+
+
+def pack_specific_energy(s: dict) -> float:
+    """Pack specific energy [Wh/kg] implied by the scenario's capacity, voltage and battery mass."""
+    return (int(s["cells_series"]) * float(s["cell_nominal_v"]) * float(s["capacity_ah"])
+            / float(s["battery_mass_kg"]))
+
+
+def sweep(s: dict, param: str, values: list[float], specific_energy_wh_kg: float | None = None,
+          wing_areal_mass_kg_m2: float = 0.0, n_steps: int = 15) -> list[dict]:
+    """Run the scenario for each value of one design parameter. Returns one row per value.
+
+    battery_mass_kg: capacity = mass * specific energy / pack voltage (mass budget mode); the
+    specific energy defaults to the one implied by the scenario (pack_specific_energy).
+    wing_area_m2: airframe mass changes by wing_areal_mass * (S - S_0) (0 = wing mass ignored).
+    cruise_speed_ms: power and energy per km in level flight only (no mission run).
+    """
+    if param not in SWEEPS:
+        raise ValueError(f"unknown sweep parameter {param!r}")
+    if specific_energy_wh_kg is None:
+        specific_energy_wh_kg = pack_specific_energy(s)
+    base = copy.deepcopy(s)
+    for seg in base["mission"]:
+        if seg["type"] == "transition":
+            seg["n_steps"] = n_steps
+    rows = []
+    for x in values:
+        row = {"x": float(x)}
+        try:
+            if param == "cruise_speed_ms":
+                ac = build_aircraft(base)
+                p = ac.forward_power(float(x))[0]
+                row.update({"power [W]": p, "energy per km [Wh/km]": p / float(x) / 3.6})
+                rows.append(row)
+                continue
+            sx = copy.deepcopy(base)
+            if param == "battery_mass_kg":
+                sx = _with_battery_mass(base, float(x), specific_energy_wh_kg)
+            elif param == "wing_area_m2":
+                dm = wing_areal_mass_kg_m2 * (float(x) - float(base["wing_area_m2"]))
+                sx["wing_area_m2"] = float(x)
+                key = "mass_kg" if sx["mass_mode"] == "total" else "airframe_mass_kg"
+                sx[key] = float(sx[key]) + dm
+            elif param == "rotor_diameter_in":
+                sx["rotor_diameter_in"] = float(x)
+            ac, segs, res, rng = _run_core(sx)
+            hover = ac.vtol_power(0.0)[0]
+            why = []
+            for w in res.warnings:
+                if w.startswith("OVERVOLTAGE"):
+                    why.append("motor needs more voltage than the battery gives")
+                elif w.startswith("OVERCURRENT motor"):
+                    why.append("motor current limit")
+                elif w.startswith("OVERCURRENT"):
+                    why.append("battery C-rate (current) limit")
+            if res.reserve_wh < 0:
+                why.insert(0, "not enough energy")
+            row.update({"max cruise range [km]": rng / 1000.0, "reserve [%]": 100 * res.reserve_fraction,
+                        "mission energy [Wh]": res.total_energy_wh, "hover power [W]": hover,
+                        "total mass [kg]": ac.total_mass_kg, "feasible": res.feasible,
+                        "why not feasible": ", ".join(dict.fromkeys(why))})
+        except ValueError as e:
+            row["error"] = str(e)
+        rows.append(row)
+    return rows
