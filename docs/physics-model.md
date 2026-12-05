@@ -306,6 +306,53 @@ is set by drag, not by speed. That is why the minimum-drag speed V_md is the bes
 2. Cruise power vs published quadplane flight logs.
 3. Full mission vs at least two documented builds.
 
+First results: [validation.md](validation.md). In short: with the defaults, TiltLab overpredicts
+the power of an isolated propeller on a test stand (+16 to +29 %) but underpredicts the hover power
+of whole quadplanes (-4 to -20 %), probably because download and interference are not modelled.
+Cruise with C_D0 = 0.03 and η_prop = 0.65 reproduces two commercial spec sheets within -15 to +2 %.
+
+## 10. Formulas used only for validation
+
+These formulas are in `validation/run_validation.py`. They do not change any TiltLab prediction;
+they turn published measurements into numbers that can be compared with TiltLab inputs.
+
+### 10.1 Implied figure of merit
+
+From a measured electrical hover power P_meas (avionics power P_av subtracted) and the drive efficiency η_drive:
+
+    FM_needed = P_ideal / ((P_meas − P_av) · η_drive),     P_ideal = n · (W/n)^(3/2) / √(2ρA)
+
+This is the FM value for which the v0.1 model (sections 2 and 6.6) reproduces the measurement.
+It lumps every installation loss (download, interference, control) into FM.
+
+### 10.2 Drela motor model in reverse
+
+A test table gives battery power P_batt and rpm, but not shaft power. With an assumed ESC efficiency,
+the motor input is P_m = η_ESC · P_batt. Section 6.4 gives V_m = I·R_m + ω/K_V, so
+
+    P_m = V_m · I = R_m · I² + (ω/K_V) · I   ⇒   I = (−e + √(e² + 4·R_m·P_m)) / (2·R_m),   e = ω/K_V
+
+and the shaft power is P_shaft = (I − I₀) · e (torque (I − I₀)/K_V times ω). Then FM = P_ideal / P_shaft.
+**Assumptions:** η_ESC = 0.95 (assumed), I₀ and R_m constant (section 6.4 gaps). Because I₀ is in reality
+larger at high rpm, this method overestimates η_motor and P_shaft, and therefore underestimates FM.
+**Source:** Drela [10].
+
+### 10.3 Lift-to-drag times efficiency from endurance
+
+In level flight L = W and P_el ≈ D·V / η_total (avionics neglected), with D = W / (L/D). So
+
+    (L/D) · η_total = W · V / P_el,      P_el ≈ E_usable / t_endurance
+
+This needs no drag model and no efficiency assumption, so it is a model-free check of spec-sheet claims.
+It averages over the whole flight, including the VTOL phases, so it slightly underestimates the cruise value.
+**Source:** follows from section 5; Anderson [2].
+
+### 10.4 Implied zero-lift drag coefficient
+
+The C_D0 for which the mission model of section 9 reproduces a claimed endurance. Endurance falls
+monotonically with C_D0, so it is found by bisection between 0.001 and 0.2. Only the ratio C_D/η_prop
+determines cruise power, so the implied C_D0 is valid only together with the η_prop that was used.
+
 ## References
 
 1. J. G. Leishman, *Principles of Helicopter Aerodynamics*, 2nd ed., Cambridge University Press, 2006. Momentum theory, axial climb, figure of merit.
