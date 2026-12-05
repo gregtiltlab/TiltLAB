@@ -1,7 +1,7 @@
-# TiltLab physics model (v0.2)
+# TiltLab physics model (v0.3)
 
 This document lists every equation TiltLab uses, its assumptions and its limits.
-Version 0.2 is a low-fidelity conceptual-design model. It is not yet validated.
+Version 0.3 is a low-fidelity conceptual-design model. It is not yet validated.
 
 Markers: **TEMPORARY** = a simplification that a later version replaces;
 **[source needed]** = a claim that still lacks a reference.
@@ -9,6 +9,8 @@ Markers: **TEMPORARY** = a simplification that a later version replaces;
 Two propulsion models exist side by side. The **v0.1 model** (fixed FM, constant efficiencies)
 is used when an aircraft has `lift_rotor` and no propulsor. The **v0.2 model** (measured
 propeller data + motor model, section 6) is used when `lift_propulsor` / `cruise_propulsor` are given.
+**v0.3** adds a physics-based transition (section 4), the tiltrotor and tiltwing configurations
+(section 11) and a numerical best-range speed (section 5.2).
 
 Numbers in square brackets, such as [4], refer to the reference list at the end.
 
@@ -80,8 +82,68 @@ coefficients instead of one fixed FM.
 **Assumption:** thrust is shared equally between the lift rotors and equals the aircraft weight
 (no download on the wing, no interference).
 
-**Known gaps:** rotor download on the wing/booms (typically several % extra thrust), rotor-rotor
-interference, ground effect, control margin.
+**Known gaps:** rotor-rotor interference, ground effect, control margin. Download on the
+wing and booms is covered by the optional model of section 2.1 (default off).
+
+### 2.1 Download (rotor wake on the airframe) — TEMPORARY
+
+Module `download.py`; used through `Aircraft(download_fraction=k)`. Default k = 0, which
+reproduces the v0.2 results exactly.
+
+The wake of a lift rotor blows down on the wing, booms and fuselage below it and pushes them
+down with a force D_dl. The rotors must then carry the weight plus the download:
+
+    T = W + D_dl,   k = D_dl / T   ⇒   T = W / (1 − k)
+
+Hover power scales with T^(3/2) (section 2), so P / P(k=0) = (1 − k)^(−3/2). Example: k = 0.08
+costs 13 % hover power.
+
+**Download fraction from the geometry.** For each obstruction i (a flat strip: wing section, boom)
+the wake exerts a drag
+
+    D_i = C_d,i · ½ρ v(z_i)² · A_i
+
+with A_i the part of the strip inside the wake at depth z_i below the rotor plane, and C_d,i the
+drag coefficient of the section normal to the flow. With momentum theory T = 2ρA v_h²
+(section 2, v_h = hover induced velocity) the density and the thrust cancel:
+
+    k = Σ_i C_d,i · κ(z_i)² · A_i / (4 A),     κ(z) = v(z) / v_h
+
+So k depends only on the geometry, not on weight or altitude. That makes it a property of the design.
+
+**Wake velocity and radius.** Jordan et al. [12] fitted the contraction of a hovering rotor wake as
+
+    r(z)/R = 0.707 / √(0.5 · (2 − e^(−n·z/R))),     n = 1.19706
+
+which gives r = R at the disk and r = R/√2 far below, the momentum-theory limit. Mass flow
+in the wake tube is constant (v·πr² = v_h·πR²), so
+
+    κ(z) = (R / r(z))² = 2 − e^(−n·z/R)
+
+This runs from 1 at the disk to 2 in the far wake (momentum theory: the far-wake velocity is twice
+the disk velocity [1]). Cross-check: the classic vortex-cylinder model gives on the axis
+κ = 1 + (z/R)/√(1 + (z/R)²) [13]; at z = R both give 1.70.
+
+**Section drag coefficients** (2-D, flow normal to the section):
+airfoil with flap at 0°: 1.69, measured; with 60° flap: 1.09; flat plate 1.98 [12];
+round tube at subcritical Reynolds number: about 1.2 [14].
+
+**Assumptions:** uniform velocity across the wake at each depth (in reality the wake is strongest
+near 0.7–0.9 R and weak near the hub); no swirl; 2-D C_d for a short 3-D strip (overestimates);
+no "fountain" (upwash where the wakes of neighbouring rotors meet, it pushes up on the fuselage);
+no ground effect; the download does not change the rotor's own inflow. In a vertical climb the
+same k is used, although the wake velocity at the wing is then higher (more download); and the
+Transition placeholder (section 4) inherits it through the hover power.
+
+**Validation** (validation.md section D): against the XV-15 tiltrotor wing download [12]
+(13.2 % measured, flap 0°) the model gives 8.9 %, and 5.7 % against 8.5 % with 60° flap: it
+**underpredicts by about one third** in both cases. The model is therefore a **lower bound**.
+For comparison, Harris [15] uses a hover download factor T/W = 1.15 (k ≈ 0.13) in a tiltrotor design example.
+
+**Where k comes from in practice:** compute it with `download_fraction()` from a sketch of the
+layout, or use a value between 0.05 (rotors well clear of the wing, thin booms) and 0.15 (wing
+largely under the rotors). The hover gaps of the quadplanes in validation.md correspond to
+k ≈ 0.08–0.14.
 
 ## 3. Vertical climb
 
@@ -115,14 +177,190 @@ energy is small, and it errs on the safe side. **TEMPORARY** for the v0.1 model.
 data are evaluated directly at J = V_c/(nD) (section 6) and the FM assumption above is not used.
 **Source:** Leishman [1], chapter 2 (axial climb) and the definition of figure of merit.
 
-## 4. Transition (placeholder)
+## 4. Transition (v0.3)
 
-**TEMPORARY:** P = k · (P_hover − P_avionics) + P_avionics for a fixed duration (default k = 1.2, 15 s).
-Avionics power is not multiplied by k.
-This is NOT a physical model. Planned for v0.3: a speed schedule from hover to cruise with
-wing lift build-up and rotor power in edgewise/inclined flow.
+The transition is the change from rotor-borne hover to wing-borne flight ("out") and back
+("in"). v0.1/v0.2 used a placeholder (section 4.7). v0.3 computes it from a force balance.
+
+Sign conventions: x forward, z up. The **tilt angle δ** is the angle of the rotor thrust axis
+above the horizontal: δ = 90° in hover (lift rotor), δ = 0° in cruise (propeller), δ > 90° when
+the thrust is tilted back to brake.
+
+### 4.1 Rotor in inclined flow (momentum theory)
+
+The flight speed V splits into a component along the rotor axis and one in the disk plane:
+
+- V_ax = V·cos δ  (axial, positive when the air flows through the disk in the direction of the
+  induced flow, as in a climb)
+- V_ip = V·|sin δ|  (in-plane, "edgewise")
+
+Glauert's momentum theory for a disk at any angle [1, ch. 2 and 5; 17]: the mass flow through the
+disk is set by the **total** velocity at the disk, U = √(V_ip² + (V_ax + v_i)²), so
+T = 2ρA·U·v_i. With v_h² = T/(2ρA) this gives
+
+    v_i · √(V_ip² + (V_ax + v_i)²) = v_h²
+
+solved numerically (safeguarded Newton). Limits that the tests check:
+
+- V = 0 → v_i = v_h (hover)
+- V_ip = 0 → v_i = −V_ax/2 + √((V_ax/2)² + v_h²) (axial climb, section 3)
+- V_ip ≫ v_h → v_i ≈ v_h²/V_ip: at speed the rotor pushes a large mass of air a little, so the
+  induced power **drops** in forward flight. This is why a lift rotor needs less power at
+  10 m/s than in hover.
+
+Uniqueness: the left side grows with v_i for V_ax ≥ 0. For V_ax < 0 (thrust tilted back) its
+derivative is (V_ip² + (V_ax+v_i)(V_ax+2v_i))/U; the second term has minimum −V_ax²/8, so the
+root stays unique when |V_ax| ≤ √8·V_ip. With the default back-tilt limit of 15° (section 4.5)
+|V_ax|/V_ip ≤ tan 15° = 0.27, far inside that limit.
+
+Ideal power (induced + useful work): P_ideal = T·(V_ax + v_i).
+If V_ax + v_i < 0 the air flows up through the disk ("windmill state"); momentum theory is not
+reliable there. TiltLab then sets the induced power to zero (no energy recovery) and, on the v0.2
+path, issues a warning.
+
+### 4.2 Profile power in forward flight
+
+v0.1 rotor model, extended (`inclined_rotor_power`):
+
+    P_shaft = T·(V_ax + v_i)  +  T·v_h·(1/FM − 1) · (1 + 3μ² + ⅜μ⁴),     μ = V_ip / (ΩR)
+
+- In hover the second term is the difference between the real power T·v_h/FM and the ideal
+  power: P_shaft = T·v_h/FM, the v0.1 hover formula.
+- **TEMPORARY:** that whole difference is treated as profile (blade drag) power. In reality
+  part of it is extra induced power (non-uniform inflow, tip loss, factor κ ≈ 1.1–1.2 [1]).
+  This is the "less pessimistic" climb model of section 3, now used in the transition.
+- The factor (1 + 3μ² + ⅜μ⁴) follows from integrating blade-section drag power over the disk when
+  the blade sees ΩR ± V_ip (reverse flow neglected) [17; 1, ch. 5]. Empirical fits that include
+  radial flow along the blade use a larger μ² coefficient (values up to ~4.7 are quoted in
+  helicopter texts **[source needed, not verified]**); TiltLab uses the derived 3.
+- Tip speed ΩR: v0.1 path `Rotor.tip_speed_ms`, default 100 m/s (**GUESS**; small UAV
+  propellers hover at roughly 60–150 m/s); v0.2 path from the computed rpm.
+- Effect is small in a transition: at V_ip = 15 m/s and ΩR = 100 m/s, μ = 0.15 and the profile
+  term grows by 7 %.
+- **Not modelled:** the in-plane H-force (drag) of an edgewise rotor, blade flapping, the
+  rotor's pitching moment, and the 15–25 % induced-power peak that real rotors show at low
+  forward speed (transition to "translational lift") [1].
+
+### 4.3 Force balance: quadplane and tiltrotor
+
+Quasi-steady point mass, level flight, wing at a fixed attitude. At a speed V with acceleration a:
+
+- Wing lift: L = min(W, ½ρV²S·C_L,tr), with C_L,tr = C_Lmax/1.2² by default (`cl_transition`).
+  This choice makes the wing carry the full weight exactly at **V_end = 1.2·V_s**, the default end
+  of the transition: the usual 20 % margin over stall [2]. **Design choice, not a law.**
+- Wing drag: D = ½ρV²S·(C_D0 + k·C_L²) with C_L = L/(½ρV²S)
+- Required rotor force: F_z = W − L (up), F_x = D + m·a (forward)
+
+Quadplane: lift rotors vertical (δ = 90°) give F_z, the cruise propeller gives F_x (pure axial
+flow, section 4.1 with δ = 0, or propeller data). Cruise propeller at low speed, v0.1 path: give
+`cruise_rotor` (a `Rotor` with diameter and FM); without it TiltLab falls back to F_x·V/η_prop,
+which is zero at V = 0 and therefore too low (warning).
+
+Tiltrotor: one thrust vector (all rotors equal) must give both components:
+
+    T = √(F_x² + F_z²),     δ = atan2(F_z, F_x)
+
+So the tilt schedule is not an input: it follows from the physics. At V = 0, tan δ = g/a
+(81.3° for a = 1.5 m/s²); at V_end, F_z = 0 and δ = 0.
+
+### 4.4 Force balance: tiltwing
+
+The wing tilts with the rotors (chord parallel to the thrust axis, **TEMPORARY**: no incidence
+between wing and rotor). Angles of attack are measured from the zero-lift line (a cambered
+airfoil is treated as a symmetric one shifted by α₀).
+
+**Slipstream.** The axial induced velocity on the axis of a uniformly loaded actuator disk at a
+distance z behind it is w(z) = v_i·(1 + z/√(z² + R²)): v_i at the disk, 2v_i far downstream.
+This is the potential-flow result for a uniformly loaded actuator disk (section 2.1 uses the same
+expression, after Branlard [13]); Rwigema [19], eq. (4.30),
+uses the same expression, s = a·[1 + x/√(x² + D²/4)], for the slipstream velocity of a propeller
+(checked 2026-12-05). It is exact on the axis only; off the axis the slipstream is less uniform. TiltLab uses k_z = w/v_i at z = 0.5·R (`wing_rotor_distance_r`,
+**GUESS**), k_z = 1.447. Continuity (hover-based, **TEMPORARY**) shrinks the slipstream diameter to
+D_s = D/√k_z. Immersed span fraction: f = min(1, n·D_s / b), b = √(AR·S).
+
+**Local flow.** Air velocity relative to the aircraft: u_∞ = (−V, 0) outside the slipstream,
+u_s = (−V − w·cos δ, −w·sin δ) inside. For the part in the slipstream
+
+    sin α_s = V·sin δ / |u_s|
+
+so the slipstream turns the flow toward the chord and keeps α_s well below δ. This is why a
+tiltwing can fly slowly with its wing tilted far up: without slipstream the wing would be fully
+stalled. Strong slipstream (high thrust, wing well covered by rotors) keeps α_s low. The wing part outside the slipstream sees α = δ.
+
+**Wing at any angle of attack** (`wing_coefficients`):
+
+- attached flow, |α| ≤ α_s: C_L = a·α with the lifting-line slope a = 2π / (1 + 2/(e·AR)) [18];
+  α_s = C_Lmax/a. Extra drag k·C_L² (C_D0 is added once for the whole aircraft).
+- flat plate, |α| ≥ α_s + 10°: C_L = ½·C_D,max·sin 2α, C_D = C_D,max·sin²α with
+  C_D,max = 1.11 + 0.018·AR (Viterna & Janetzke [16], the usual high-angle model for wind turbine
+  blades).
+- in between: linear blend (**TEMPORARY, GUESS** for the 10° width). No hysteresis, no dynamic
+  stall, no flaps.
+
+Forces of each part: drag along the local flow, lift perpendicular to it, with dynamic pressure
+½ρ|u|²·S_part. The rest of the aircraft: ½ρV²S·C_D0 backwards (conservative: C_D0 also contains
+the wing's own profile drag).
+
+**Solving.** Unknowns δ and T. For a given δ, T follows from the vertical balance (bisection).
+For every δ = 0…105° (1° steps, plus the exact boundary tilts found by bisection) the resulting
+acceleration a(δ) = F_x/m is computed. Candidates are the tilts where |a| lies between the
+requested value and 2× it (**GUESS**: `TILTWING_ACCEL_RANGE`). The wing force is not monotonic
+past stall, so the candidates can form several separate tilt ranges ("branches").
+
+TiltLab walks through the transition in flight order (out: from hover at 90°, in: from cruise at
+0°) and takes at each speed the candidate **closest to the previous tilt**. This gives the most
+continuous tilt schedule the force balance allows. Where a branch ends, the tilt still has to
+change quickly; the result reports the largest tilt rate (`max_tilt_rate_deg_s`) so it can be
+compared with the tilt actuator (**not** enforced as a limit, **TEMPORARY**). Without a previous
+tilt (a single `transition_point` call) the candidate with the least energy per unit speed
+change, P/|a|, is taken.
+
+**Wing stall warning.** If a wing part is stalled while its dynamic pressure force ½ρ|u|²S_part
+exceeds 5 % of the weight, TiltLab warns `WING STALL`. This is a known tiltwing problem
+(buffeting, loss of roll control) and a design input, not a model error.
+
+### 4.5 Integration over the transition
+
+Speed steps V_i from 0 to V_end (`n_steps`, default 40). At each step the effective acceleration
+a_i and the battery power P_i (all rotors + cruise propeller + avionics) are computed. Then
+
+    Δt_i = (V_{i+1} − V_i) · ½(1/|a_i| + 1/|a_{i+1}|)
+    E    = Σ ½(P_i + P_{i+1}) · Δt_i
+    x    = Σ ½(V_i + V_{i+1}) · Δt_i
+
+(trapezoidal rule; with constant a: t = V_end/a, x = V_end²/(2a)). The segment reports the
+average power E/t, and its note shows the peak power. The battery current at **peak** power is
+checked against the C-rate limit (`OVERCURRENT (peak)`).
+
+**Back transition ("in").** Drag alone cannot brake hard at low speed, so the thrust may tilt back
+up to `max_back_tilt_deg` (default 15°, **GUESS**) past vertical: by tilting the nacelles
+(tiltrotor, tiltwing) or by pitching the aircraft up (quadplane; the change of wing angle of
+attack is **ignored**). If that is not enough, the deceleration is reduced:
+a = (F_x,min − D)/m with F_x,min = −F_z·tan(15°). At V_end the wing carries all the weight, so
+a = −D/m: the first part of the back transition is slower than requested (warning).
+
+The distance flown during the transition is reported but **not** subtracted from the cruise
+distance (**TEMPORARY**).
+
+### 4.6 What the transition model leaves out (summary)
+
+Altitude change (real transitions often climb or descend), pitch dynamics and control margins,
+tilt-rate limits (only reported for the tiltwing), rotor download on the wing (quadplane, tiltrotor;
+`download_fraction` of section 2.1 is applied in hover and climb only), wing-rotor interference for
+the quadplane and tiltrotor, rotor H-force, the low-speed induced-power bump, unequal thrust
+between front and rear rotors, motor/ESC transients. The model is meant for energy and peak-power
+estimates, not for control design.
+
+### 4.7 Placeholder (kept for comparison)
+
+`TransitionPlaceholder`: P = k·(P_hover − P_avionics) + P_avionics for a fixed duration (default
+k = 1.2, 15 s). Not a physical model. For the example quadplane of `examples/` it gives 3.9 Wh per
+transition, the physical model 1.1–1.7 Wh: the placeholder was pessimistic, mainly because the
+wing takes over the weight within ~10 s.
 
 ## 5. Cruise and loiter (wing + cruise propeller)
+
+### 5.1 Drag polar and special speeds
 
 Parabolic drag polar, level flight (L = W):
 
@@ -157,9 +395,32 @@ Special speeds:
 - Minimum drag = best range for electric aircraft: V_md = √(2W/(ρS)) · (k/C_D0)^(1/4)
 - Minimum power = best endurance: V_mp = V_md / 3^(1/4), limited to ≥ 1.2·V_s
 
-**Known gap (v0.2 model):** propeller and motor efficiency now change with speed, so the true
-best-range speed is where P_battery(V)/V is minimal, which can differ from V_md. TiltLab still
-uses V_md as the default cruise speed.
+### 5.2 Best-range and best-endurance speed (v0.3, numerical)
+
+The battery energy per metre is P_battery(V)/V, so the best-range speed minimises P_battery(V)/V;
+the best-endurance speed minimises P_battery(V). v0.3 finds both numerically
+(`Aircraft.best_range_speed()`, `best_endurance_speed()`): a scan over [1.2·V_s, 4·V_md] in 80
+steps, then a golden-section search around the best point. `Cruise(speed_ms=None)`,
+`Loiter(speed_ms=None)` and `max_cruise_range_m` use them.
+
+Why V_md is not always the answer: with constant efficiency η and a constant avionics load P_a,
+
+    P_battery/V = D(V)/η + P_a/V
+
+Setting the derivative to zero gives **dD/dV = η·P_a/V²**. The right side is positive, so the
+optimum lies where drag already rises with speed: **above V_md**. Physically, flying faster
+shortens the flight time over which the avionics draw power. Without avionics (P_a = 0) the
+condition is dD/dV = 0, i.e. V_md, as before. With the v0.2 propulsion model η itself depends
+on V (propeller advance ratio, motor load), which shifts the optimum further; only the numerical
+search handles that.
+
+Best endurance: P_battery = D·V/η + P_a; P_a does not depend on V, so with constant η the
+optimum stays V_mp = V_md/3^(1/4) (limited to ≥ 1.2·V_s).
+
+**Assumptions:** no wind (with a headwind the best-range speed rises), level flight, the optimum
+may sit on the 1.2·V_s limit (then that limit is reported). Golden-section search assumes one
+minimum near the best scan point; with the nearest-RPM propeller tables (section 6.1) the cost
+curve has small jumps, so the result is accurate to about one scan step in the worst case.
 
 ## 6. Propulsion
 
@@ -232,7 +493,24 @@ R_m is constant (copper resistance rises with temperature), no magnetic saturati
   optimistic. Violation → `OVERVOLTAGE`, mission not feasible.
 - Motor current check against the datasheet limit, if given → `OVERCURRENT motor`.
 
-### 6.6 v0.1 electrical chain (fallback)
+### 6.6 Propeller data in inclined flow (v0.3)
+
+UIUC data cover axial flow only. For a tilted rotor (transition) TiltLab combines data and
+momentum theory (`Propulsor.operate_inclined`), **TEMPORARY**:
+
+1. Evaluate the data at the axial component V_ax⁺ = max(V_ax, 0) and the required thrust → rpm,
+   measured shaft power P_data.
+2. Split P_data into the ideal axial power T·(V_ax⁺ + v_i,ax) and the rest, P_prof (all losses).
+3. Shaft power: P = T·(V_ax + v_i) + P_prof·(1 + 3μ² + ⅜μ⁴), with v_i from section 4.1 for the
+   real inclined inflow and μ = V_ip/(ΩR) from the rpm of step 1.
+4. Motor at that power and the rpm of step 1.
+
+Checks: at δ = 0 (pure axial) and at V = 0 this returns exactly the measured power (tests).
+Limitation: at fixed thrust a rotor in edgewise flow needs fewer rpm than in axial flow; step 4
+keeps the axial rpm, so the motor operating point (and the OVERVOLTAGE check) is slightly
+pessimistic.
+
+### 6.7 v0.1 electrical chain (fallback)
 
 Used when no propulsor is given:
 
@@ -268,7 +546,7 @@ Each segment i has an electrical power P_el,i [W] and a duration t_i [s]:
 |------------|------------------------------------|
 | Hover      | given                              |
 | Climb      | h / V_c                            |
-| Transition | given (placeholder, default 15 s)  |
+| Transition | V_end / a for constant a; in general Σ Δt_i (section 4.5) |
 | Cruise     | d / V                              |
 | Loiter     | given                              |
 
@@ -276,7 +554,8 @@ Each segment i has an electrical power P_el,i [W] and a duration t_i [s]:
 - Remaining energy: E_rest = E_usable − Σ E_i  [Wh]
 
 The mission is feasible when E_rest ≥ 0 and no segment exceeds the battery current limit or
-triggers an OVERVOLTAGE or motor OVERCURRENT warning (section 6.5).
+triggers an OVERVOLTAGE or motor OVERCURRENT warning (section 6.5). For the transition the
+current check uses the peak power (section 4.5); for the other segments power is constant.
 
 ### Maximum cruise range
 
@@ -289,22 +568,90 @@ distance. Battery mass does not change in flight, so P_el is constant and the fo
 within the model (no Breguet-type integral as for fuel aircraft).
 
 With P_el ≈ D·V/η_total (avionics ignored) this becomes R_max ≈ E_rest·3600·η_total / D: range
-is set by drag, not by speed. That is why the minimum-drag speed V_md is the best-range speed.
+is set by drag, not by speed. That is why the minimum-drag speed V_md is the best-range speed
+when η is constant and avionics are ignored (section 5.2 for the general case).
 
 **Assumptions and caveats:**
 - Only the segments passed in are subtracted. Landing segments and any energy reserve must be in
   that list, or R_max ends with an empty battery.
 - If E_rest < 0 the function returns 0.
-- Avionics power is constant, so the true best-range speed is slightly above V_md (a fixed power
-  drain favours flying a bit faster). v0.1 ignores this; the effect is small when
-  P_avionics ≪ P_cruise.
-- v0.1 model: η_prop is constant with speed. v0.2 model: see the known gap in section 5.
+- With `speed_ms=None` the speed is the numerical best-range speed of section 5.2, which accounts
+  for avionics power and (v0.2 path) speed-dependent efficiency. v0.1 and v0.2 used V_md here.
 
 ## Validation plan (v0.4)
 
 1. Hover power vs UIUC static propeller data (target: within ±15 %).
 2. Cruise power vs published quadplane flight logs.
 3. Full mission vs at least two documented builds.
+
+First results: [validation.md](validation.md). In short: with the defaults, TiltLab overpredicts
+the power of an isolated propeller on a test stand (+16 to +29 %) but underpredicts the hover power
+of whole quadplanes (-4 to -20 %), probably because download and interference are not modelled.
+Cruise with C_D0 = 0.03 and η_prop = 0.65 reproduces two commercial spec sheets within -15 to +2 %.
+
+## 10. Formulas used only for validation
+
+These formulas are in `validation/run_validation.py`. They do not change any TiltLab prediction;
+they turn published measurements into numbers that can be compared with TiltLab inputs.
+
+### 10.1 Implied figure of merit
+
+From a measured electrical hover power P_meas (avionics power P_av subtracted) and the drive efficiency η_drive:
+
+    FM_needed = P_ideal / ((P_meas − P_av) · η_drive),     P_ideal = n · (W/n)^(3/2) / √(2ρA)
+
+This is the FM value for which the v0.1 model (sections 2 and 6.6) reproduces the measurement.
+It lumps every installation loss (download, interference, control) into FM.
+
+### 10.2 Drela motor model in reverse
+
+A test table gives battery power P_batt and rpm, but not shaft power. With an assumed ESC efficiency,
+the motor input is P_m = η_ESC · P_batt. Section 6.4 gives V_m = I·R_m + ω/K_V, so
+
+    P_m = V_m · I = R_m · I² + (ω/K_V) · I   ⇒   I = (−e + √(e² + 4·R_m·P_m)) / (2·R_m),   e = ω/K_V
+
+and the shaft power is P_shaft = (I − I₀) · e (torque (I − I₀)/K_V times ω). Then FM = P_ideal / P_shaft.
+**Assumptions:** η_ESC = 0.95 (assumed), I₀ and R_m constant (section 6.4 gaps). Because I₀ is in reality
+larger at high rpm, this method overestimates η_motor and P_shaft, and therefore underestimates FM.
+**Source:** Drela [10].
+
+### 10.3 Lift-to-drag times efficiency from endurance
+
+In level flight L = W and P_el ≈ D·V / η_total (avionics neglected), with D = W / (L/D). So
+
+    (L/D) · η_total = W · V / P_el,      P_el ≈ E_usable / t_endurance
+
+This needs no drag model and no efficiency assumption, so it is a model-free check of spec-sheet claims.
+It averages over the whole flight, including the VTOL phases, so it slightly underestimates the cruise value.
+**Source:** follows from section 5; Anderson [2].
+
+### 10.4 Implied zero-lift drag coefficient
+
+The C_D0 for which the mission model of section 9 reproduces a claimed endurance. Endurance falls
+monotonically with C_D0, so it is found by bisection between 0.001 and 0.2. Only the ratio C_D/η_prop
+determines cruise power, so the implied C_D0 is valid only together with the η_prop that was used.
+
+## 11. Configurations (v0.3)
+
+`Aircraft(configuration=...)`:
+
+| | quadplane | tiltrotor | tiltwing |
+|---|---|---|---|
+| hover, climb | lift rotors, vertical | same rotors, vertical | same rotors, wing vertical |
+| transition | lift rotors + cruise prop (4.3) | one tilting thrust vector (4.3) | wing + rotors tilt, slipstream (4.4) |
+| cruise | cruise propulsor, T = D | the n rotors share T = D/n | as tiltrotor |
+| motors in mass budget | n lift + 1 cruise | n tilting | n tilting |
+
+Common assumptions: all rotors equal and equally loaded; the tilt mechanism mass belongs in
+`airframe_mass_kg`; in cruise the stopped (quadplane) or forward-facing rotors are part of C_D0.
+For tilting designs the hover rotors also serve as cruise propellers. A rotor sized for hover
+(large, low pitch) is usually a poor cruise propeller: on the v0.1 path that must be reflected in
+`eta_cruise_prop` (**the default 0.65 is a quadplane cruise-propeller value**), on the v0.2 path
+it follows from the propeller data.
+
+Not covered: mixed designs (e.g. two tilting front rotors + fixed rear lift rotors), tail-sitters,
+wing in the slipstream during tiltwing cruise. Hover download on the wing is covered by
+`download_fraction` (section 2.1) in hover and climb, but not yet in the transition (section 4.6).
 
 ## References
 
@@ -319,3 +666,11 @@ is set by drag, not by speed. That is why the minimum-drag speed V_md is the bes
 9. ISO 2533:1975, *Standard Atmosphere*.
 10. M. Drela, *First-Order DC Electric Motor Model*, MIT Aero & Astro, February 2007. https://web.mit.edu/drela/Public/web/qprop/motor1_theory.pdf
 11. B. W. McCormick, *Aerodynamics, Aeronautics, and Flight Mechanics*, 2nd ed., Wiley, 1995. Propeller coefficient definitions (recommended by the UIUC database).
+12. D. E. Jordan, W. Patterson, D. R. Sandlin, "An Experimental and Analytical Method for Approximate Determination of the Tilt Rotor Research Aircraft Rotor/Wing Download", NASA CR-176870, California Polytechnic State University, May 1986. https://ntrs.nasa.gov/citations/19860020297 (wake contraction eq. 26; 2-D section C_d at α = −90°; XV-15 download measurements).
+13. E. Branlard, A. R. Meyer Forsting, "Using a cylindrical vortex model to assess the induction zone in front of aligned and yawed rotors", Proceedings of EWEA Offshore 2015, eq. 13. https://core.ac.uk/download/43256204.pdf
+14. S. F. Hoerner, *Fluid-Dynamic Drag*, published by the author, 1965. Drag of circular cylinders at subcritical Reynolds number.
+15. F. D. Harris, *Tiltrotor Conceptual Design*, NASA/CR-2017-219474, 2017. Hover download factor 1.15. https://rotorcraft.arc.nasa.gov/Publications/files/Harris%20CR-2017-219474_Final.pdf
+16. L. A. Viterna, D. C. Janetzke, *Theoretical and Experimental Power from Large Horizontal-Axis Wind Turbines*, NASA TM-82944, 1982. C_D,max = 1.11 + 0.018·AR and the flat-plate post-stall model (as used in NREL AirfoilPrep: https://forums.nrel.gov/t/using-viterna-method-in-airfoilprep/1283).
+17. S. Kumar, *Helicopter Aerodynamics lecture notes*, chapter "Forward Flight" (accessed 2026-12-05). Glauert inflow with shaft tilt and profile power factor (1 + 3μ² + ⅜μ⁴). https://kumar-sumeet.github.io/HeliAeroNotes/Lectures/4_ForwardFlight/ForwardFlight.html — the same results are in Leishman [1], chapters 2 and 5.
+18. J. D. Anderson, *Fundamentals of Aerodynamics*, McGraw-Hill (any recent edition), chapter on finite wings: lift slope a = a₀/(1 + a₀/(π·e·AR)).
+19. M. K. Rwigema, "Propeller Blade Element Momentum Theory with Vortex Wake Deflection", 27th ICAS Congress, 2010, section 2.4.4. https://www.icas.org/icas_archive/ICAS2010/PAPERS/434.PDF
