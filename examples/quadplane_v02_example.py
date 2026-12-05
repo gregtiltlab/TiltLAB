@@ -55,11 +55,11 @@ def main():
 
     climb = [Climb(30, 2.0, "Take-off climb")] if lift.performance else [Hover(15, "Take-off hover")]
     mission = climb + [
-        Transition(15, name="Transition out"),
+        Transition("out", accel_ms2=1.5, name="Transition out"),
         Cruise(15_000, name="Cruise out"),
         Loiter(20 * 60, name="Survey loiter"),
         Cruise(15_000, name="Cruise back"),
-        Transition(15, name="Transition in"),
+        Transition("in", accel_ms2=1.5, name="Transition in"),
         Hover(45, name="Landing hover"),
     ]
     print(run_mission(aircraft, mission).table())
