@@ -216,24 +216,42 @@ Section B suggests that download is the main missing effect, so an optional down
 added (`tiltlab/download.py`, physics-model.md section 2.1). Default k = 0 keeps all earlier
 results unchanged.
 
-### D1. Check against the XV-15 tiltrotor [V9]
+### D1. Full-scale rotor/wing tests [V9, V10, V11]
 
-Jordan et al. measured the download of an XV-15 rotor over its wing (isolated rotor and wing,
-no ground). Geometry from the same report: rotor radius 12.5 ft (from the tip speed 768.38 ft/s and
-0.1022 s per revolution), wing chord 5.25 ft, wing 4.67 ft below the rotor plane (z/R = 0.37).
-The wing is modelled as a strip from below the rotor axis inboard, beyond the wake edge.
+Two methods are compared (physics-model.md section 2.1): **dynamic** uses only the local dynamic
+pressure of the wake (the first version, v0.4.0); **stagnation** uses the total head of the wake,
+which is the same at every depth, times an empirical factor λ = 0.69 (v0.4.1, the default).
 
-| Flap [deg] | Section C_d | Measured D/T | Model D/T | Error |
+**XV-15** [V9]: rotor radius 12.5 ft (from the tip speed 768.38 ft/s and 0.1022 s per revolution),
+wing chord 5.25 ft, wing 4.67 ft below the rotor plane (z/R = 0.37), rotor at the wing tip. The
+wing is a strip from below the rotor axis inboard, beyond the wake edge. **λ is calibrated on
+these two points**, so they are not a test of the stagnation method, except that one λ fits both
+flap angles.
+
+| Flap [deg] | Section C_d | Measured D/T | Dynamic | Stagnation |
 |---|---|---|---|---|
-| 0 | 1.69 | 13.2 % | 8.9 % | -33 % |
-| 60 | 1.09 | 8.5 % | 5.7 % | -33 % |
+| 0 | 1.69 | 13.2 % | 8.9 % (-33 %) | 13.2 % (+0 %) |
+| 60 | 1.09 | 8.5 % | 5.7 % (-33 %) | 8.5 % (+0 %) |
 
-The model reproduces the effect of the flap (it scales with C_d) but misses a third of the
-download. Likely reasons: the real wake is fastest near 0.7–0.9 R, right where it hits the wing
-far from the nacelle, while the model uses one average velocity; the wake spreads along the wing
-surface after impact, which adds force; and the nacelle and fuselage are not included. The
-report's own vortex-ring method reached 14.4 %, so a non-uniform wake is the main fix if a later
-version needs better accuracy. **Use the model as a lower bound.**
+**0.658-scale V-22** [V10] (independent check): R = 3.81 m, chord 1.76 m, wing about 0.42 R below
+the rotor, rotor at the tip, flap 67° (C_d = 1.12 as used by McVeigh [V11]). Measured 9.1–10.3 %
+(falling with thrust coefficient). Dynamic: 6.7 %. **Stagnation: 9.5 %**, inside the measured band.
+
+**Rotor–wing spacing** [V10] (independent check, small-scale rotor R = 1.067 m over the centre of a
+0.447 m chord wing). Download relative to z/R = 0.4:
+
+| z/R | Measured | Dynamic | Stagnation |
+|---|---|---|---|
+| 0.217 | about 1.09 | 0.84 | 1.06 |
+| 0.655 | about 0.91 | 1.18 | 0.94 |
+
+The dynamic method has the trend backwards; the stagnation method has it right, at about two thirds
+of the measured size. This is the strongest argument for the stagnation picture: the wing further
+down sees the *same* total head but a *narrower* wake.
+
+**Known shortfall:** in [V10] a rotor at the wing tip gets about two thirds of the download of a
+rotor over the wing centre; both methods give one half (pure geometry). The difference is flow that
+runs spanwise along the wing after impact, which the model does not have.
 
 ### D2. Which k would close the hover gap?
 
@@ -255,18 +273,21 @@ explain the gap. Other losses (part-load ESC, control activity) are lumped in to
 
 12 in lift rotor, 0.20 m wing chord, 20 mm round boom along the fuselage through the rotor axis.
 "Wing reaches into disk" = how far the wing edge lies inside the rotor circle, as a fraction of R.
+Stagnation method:
 
 | Wing reaches into disk | z/R = 0.1 | z/R = 0.3 | z/R = 0.6 | Hover power factor (z/R = 0.3) |
 |---|---|---|---|---|
-| 0 % of R | 2.9 % | 3.7 % | 4.7 % | 1.058 |
-| 25 % of R | 5.5 % | 5.5 % | 5.5 % | 1.088 |
-| 50 % of R | 11.4 % | 12.4 % | 13.3 % | 1.219 |
-| 100 % of R | 26.4 % | 31.2 % | 36.6 % | 1.753 |
+| 0 % of R | 6.6 % | 6.1 % | 5.6 % | 1.098 |
+| 25 % of R | 12.4 % | 8.9 % | 6.6 % | 1.151 |
+| 50 % of R | 25.5 % | 20.2 % | 16.0 % | 1.402 |
+| 100 % of R | 58.9 % | 50.8 % | 44.2 % | 2.902 |
 
-Even a thin boom alone costs about 3–5 % of thrust (6–8 % of hover power). This is why commercial
-quadplanes place the lift rotors well in front of and behind the wing. Together with the XV-15
-result (model ≈ two thirds of reality), a default of **k ≈ 0.05–0.10 for a typical quadplane** is
-a reasonable TEMPORARY choice when the layout is not known yet.
+A 20 mm boom alone gives about 6 %, and a wing that reaches a quarter radius into the disk about
+9 %. The quadplane hover gaps of D2 (8–14 %) fall in this range, which is encouraging but not a
+validation: the layouts of [V3] and [V5] are not published, and λ comes from full-scale wings at
+Reynolds numbers around 10⁶, while drone booms and wings run at 10⁴–10⁵. For a round boom λ is
+**not verified at all**. Until a drone-scale test exists, use **k ≈ 0.05–0.12** for a typical
+quadplane when the layout is not known, and compute k from the layout when it is.
 
 ## Uncertainty overview
 
@@ -293,9 +314,9 @@ much dirtier.
    airframe data.
 2. **v0.2 propulsion path.** Find a published aircraft that flies an APC propeller with UIUC data,
    or measure one propeller on a thrust stand.
-3. **Download on small quadplanes:** the model of section D is checked only against the full-size
-   XV-15. A thrust-stand test of one rotor above a wing section, at several distances, would
-   validate it at drone scale.
+3. **Download on small quadplanes:** the model of section D is calibrated and checked only at
+   full scale (XV-15, V-22). A thrust-stand test of one drone rotor above a wing section and above a
+   round boom, at several distances, would check λ at drone scale.
 4. **Best-range speed** with variable η_prop (known gap in physics-model.md section 5).
 
 ## References
@@ -309,3 +330,5 @@ much dirtier.
 - [V7] DeltaQuad, "Vehicle specifications" (DeltaQuad Evo), https://docs.deltaquad.com/evo/vehicle-specifications and https://www.deltaquad.com/resources/technical-specifications, accessed 2026-12-05.
 - [V8] Wingtra, "WingtraOne Gen II Tech Specs" (distributor copy), https://www.duncan-parnell.com/media/sparsh/product_attachment/WingtraOne_Gen_II_Tech_Specs___Wingtra.pdf, accessed 2026-12-05.
 - [V9] D. E. Jordan, W. Patterson, D. R. Sandlin, "An Experimental and Analytical Method for Approximate Determination of the Tilt Rotor Research Aircraft Rotor/Wing Download", NASA CR-176870, 1986, https://ntrs.nasa.gov/citations/19860020297.
+- [V10] F. F. Felker, J. S. Light, "Rotor/Wing Aerodynamic Interactions in Hover", NASA TM-88255, 1986, https://ntrs.nasa.gov/citations/19860018588 (Tables 1-4, Fig. 8, spacing tests).
+- [V11] M. A. McVeigh, "The V-22 Tilt-Rotor Large-Scale Rotor Performance/Wing Download Test and Comparison with Theory", 11th European Rotorcraft Forum, 1985, paper 97, https://dspace-erf.nlr.nl/server/api/core/bitstreams/365aba6d-8c8e-4669-b515-e8301911d4ae/content (download 9.3 % at 67° flap, C_d = 1.12).

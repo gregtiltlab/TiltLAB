@@ -280,14 +280,47 @@ XV15 = dict(radius_m=12.5 * FT, chord_m=5.25 * FT, z_m=4.67 * FT,
             cases=[(0, 1.69, 0.132), (60, 1.09, 0.085)])
 
 
+# [V10] Felker & Light (1986), 0.658-scale V-22 rotor and wing: R = 3.81 m, chord 1.76 m, wing about
+# 0.42 R below the rotor, rotor at the wing tip, flap 67 deg; measured DL/T 0.091-0.103.
+# C_d at 67 deg flap: 1.12, the value McVeigh (1985) [V11] uses for this flap angle.
+V22 = dict(radius_m=3.81, chord_m=1.76, z_over_r=0.42, cd=1.12, k_meas=(0.091, 0.103))
+# [V10] small-scale test: rotor over the wing centre, R = 1.067 m, chord 0.447 m; download relative
+# to z/R = 0.4 measured about +9 % at z/R = 0.217 and about -9 % at z/R = 0.655.
+SMALL = dict(radius_m=1.067, chord_m=0.447, z_ref=0.4, points=[(0.217, 1.09), (0.655, 0.91)])
+
+
 def case_xv15():
     rows = []
     r, c, z = XV15["radius_m"], XV15["chord_m"], XV15["z_m"]
     for flap, cd, k_meas in XV15["cases"]:
         # The wing runs from below the rotor axis (nacelle) inboard, past the wake edge.
         wing = Obstruction(x_min=0.0, x_max=3 * r, y_min=-c / 2, y_max=c / 2, z_m=z, cd=cd)
-        k = download_fraction(2 * r, [wing])
-        rows.append({"flap": flap, "cd": cd, "k_meas": k_meas, "k_pred": k, "err": pct(k, k_meas)})
+        row = {"flap": flap, "cd": cd, "k_meas": k_meas}
+        for m in ("dynamic", "stagnation"):
+            k = download_fraction(2 * r, [wing], method=m)
+            row[m] = k
+            row[m + "_err"] = pct(k, k_meas)
+        rows.append(row)
+    return rows
+
+
+def case_v22():
+    r, c = V22["radius_m"], V22["chord_m"]
+    wing = Obstruction(x_min=0.0, x_max=3 * r, y_min=-c / 2, y_max=c / 2, z_m=V22["z_over_r"] * r, cd=V22["cd"])
+    return {m: download_fraction(2 * r, [wing], method=m) for m in ("dynamic", "stagnation")}
+
+
+def case_spacing():
+    r, c = SMALL["radius_m"], SMALL["chord_m"]
+
+    def k(z_over_r, m):
+        wing = Obstruction(x_min=-3 * r, x_max=3 * r, y_min=-c / 2, y_max=c / 2, z_m=z_over_r * r, cd=1.69)
+        return download_fraction(2 * r, [wing], method=m)
+
+    rows = []
+    for zr, meas in SMALL["points"]:
+        rows.append({"z": zr, "meas": meas,
+                     **{m: k(zr, m) / k(SMALL["z_ref"], m) for m in ("dynamic", "stagnation")}})
     return rows
 
 
@@ -300,7 +333,7 @@ def k_needed(fm_needed: float, fm_model: float = FM_DEFAULT) -> float:
 
 
 def generic_quadplane_k(diameter_in: float, chord_m: float, overlap_frac: float, z_over_r: float,
-                        boom_d_m: float = 0.02) -> float:
+                        boom_d_m: float = 0.02, method: str = "stagnation") -> float:
     """ASSUMED generic layout: boom along x through the rotor axis, wing chord along x.
 
     overlap_frac = how far the wing reaches into the disk, as a fraction of the radius
@@ -313,7 +346,7 @@ def generic_quadplane_k(diameter_in: float, chord_m: float, overlap_frac: float,
                        cd=CD_AIRFOIL_NORMAL, name="wing")
     boom = Obstruction(x_min=-2 * r, x_max=2 * r, y_min=-boom_d_m / 2, y_max=boom_d_m / 2, z_m=z,
                        cd=CD_ROUND_TUBE, name="boom")
-    return download_fraction(2 * r, [wing, boom])
+    return download_fraction(2 * r, [wing, boom], method=method)
 
 
 # =====================================================================================
@@ -364,11 +397,20 @@ def main() -> None:
     for r in case_wingtra():
         print(f"  usable {r['usable']:.0%}: average power {r['p_avg']:.0f} W, (L/D)*eta_total = {r['ld_eta']:.1f}")
 
-    print("\nD1. Download model vs XV-15 measurement [V9]")
-    print("| Flap [deg] | C_d | Measured D/T | Model D/T | Error |")
+    print("\nD1. Download models vs XV-15 measurement [V9] (stagnation factor calibrated here)")
+    print("| Flap [deg] | C_d | Measured D/T | Dynamic (v0.4.0) | Stagnation (v0.4.1) |")
     print("|---|---|---|---|---|")
     for r in case_xv15():
-        print(f"| {r['flap']} | {r['cd']} | {r['k_meas']:.1%} | {r['k_pred']:.1%} | {r['err']:+.0f} % |")
+        print(f"| {r['flap']} | {r['cd']} | {r['k_meas']:.1%} | {r['dynamic']:.1%} ({r['dynamic_err']:+.0f} %) "
+              f"| {r['stagnation']:.1%} ({r['stagnation_err']:+.0f} %) |")
+    v = case_v22()
+    print(f"\nD1b. 0.658-scale V-22, flap 67 deg [V10]: measured 9.1-10.3 %; dynamic {v['dynamic']:.1%}, "
+          f"stagnation {v['stagnation']:.1%}")
+    print("\nD1c. Rotor-wing spacing, small-scale test [V10] (download relative to z/R = 0.4)")
+    print("| z/R | Measured | Dynamic | Stagnation |")
+    print("|---|---|---|---|")
+    for r in case_spacing():
+        print(f"| {r['z']} | {r['meas']:.2f} | {r['dynamic']:.2f} | {r['stagnation']:.2f} |")
 
     print("\nD2. Download fraction that would explain the hover gap of section B (FM kept at 0.6)")
     print("| Case | FM needed | k needed |")

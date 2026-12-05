@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased: download model v0.4.1 (total head)
+
+- Changed: `download_fraction()` now uses the total head of the wake (`method="stagnation"`, default)
+  with an EMPIRICAL factor lambda = 0.69 calibrated on XV-15 data. The v0.4.0 model stays available
+  as `method="dynamic"` (lower bound). Results with `download_fraction=k` given directly are unchanged.
+- Validation: 0.658-scale V-22 9.5 % predicted vs 9.1-10.3 % measured; rotor-wing spacing trend now
+  has the right sign (Felker & Light 1986). physics-model.md section 2.1 and validation.md section D
+  rewritten; refs [20], [21], [V10], [V11].
+
 ## Unreleased: web interface prototype (v1.0 direction)
 
 - New: `webapp/app.py`, Streamlit prototype: configuration, mass, rotors, wing, battery, mission

@@ -1,35 +1,38 @@
 """Hover download: the rotor wake pushes down on the wing, booms and fuselage below it.
 
-TEMPORARY, low-fidelity model (see docs/physics-model.md, section 2.1).
+TEMPORARY, semi-empirical model (see docs/physics-model.md, section 2.1).
 
 The lift rotors must carry the weight AND the download force D_dl:
 
     T = W + D_dl = W / (1 - k),        k = D_dl / T  (download fraction)
 
-For one rotor, each flat obstruction i (a wing strip, a boom) under the disk feels
+Wake geometry (Jordan, Patterson & Sandlin, NASA CR-176870, 1986, eq. 26), with mass conservation:
 
-    D_i = C_d,i * 1/2 rho v(z_i)^2 * A_i
+    r(z) / R = 1 / sqrt(kappa(z)),     kappa(z) = v(z) / v_h = 2 - exp(-n z / R),  n = 1.19706
 
-with A_i the part of the obstruction inside the (contracted) wake at depth z_i below the rotor.
-Momentum theory gives T = 2 rho A v_h^2, so rho and T cancel and k depends only on geometry:
+Two methods for the force on a strip i of area A_i inside the wake at depth z_i:
 
-    k = sum_i C_d,i * kappa(z_i)^2 * A_i / (4 A_disk),       kappa = v(z) / v_h
+"stagnation" (default, v0.4.1). Below the disk every streamline of the wake carries the
+total pressure p_inf + 1/2 rho (2 v_h)^2 (Bernoulli downstream of the disk; momentum theory).
+A body that stops the jet feels that total head, whatever its depth; its depth only changes
+how much of it lies inside the (contracting) wake. With T = 2 rho A v_h^2:
 
-Wake contraction (Jordan, Patterson & Sandlin, NASA CR-176870, 1986, eq. 26):
+    k = lambda * sum_i C_d,i * A_i(z_i) / A_disk,      lambda = 0.69 (EMPIRICAL)
 
-    r(z) / R = 0.707 / sqrt(0.5 * (2 - exp(-n z / R))),     n = 1.19706
+lambda corrects the 2-D free-stream C_d for a body in a finite jet. It is calibrated on the
+XV-15 rotor/wing download (Jordan et al. 1986, flap 0 and 60 deg give the same 0.69) and checked
+against the 0.658-scale V-22 test of Felker & Light (NASA TM-88255, 1986): 9.4 % predicted,
+9.1-10.3 % measured. See docs/validation.md, section D.
 
-and mass conservation in the wake tube (v * pi r^2 constant) gives
+"dynamic" (v0.4.0, lower bound). Uses only the local dynamic pressure 1/2 rho v(z)^2:
 
-    kappa(z) = (R / r(z))^2 = 2 - exp(-n z / R)
+    k = sum_i C_d,i * kappa(z_i)^2 * A_i(z_i) / (4 A_disk)
 
-which runs from 1 at the disk to 2 in the far wake, as momentum theory requires.
+It underpredicts XV-15 download by a third and gets the trend with depth wrong.
 
-Not modelled: radial non-uniformity of the wake, swirl, the "fountain" between rotors,
-ground effect, the effect of download on the rotor's own inflow. The 2-D section drag coefficient
-overestimates the drag of a short 3-D strip. A check against the XV-15 tiltrotor (validation.md,
-section D) shows this model UNDERPREDICTS measured download by about a third, so treat the
-result as a lower bound.
+Not modelled: radial non-uniformity of the wake, swirl, the fountain where neighbouring
+wakes meet, spanwise flow along the wing, ground effect, recirculation of the deflected flow
+into the rotor (about 2 % thrust loss for the V-22, McVeigh 1985).
 """
 
 from __future__ import annotations
@@ -38,6 +41,8 @@ from dataclasses import dataclass
 from math import exp, pi, sqrt
 
 CONTRACTION_N = 1.19706          # Jordan et al. (1986), eq. 26
+LAMBDA_STAGNATION = 0.69         # EMPIRICAL, calibrated on XV-15 data (Jordan et al. 1986)
+METHODS = ("stagnation", "dynamic")
 
 # Section drag coefficients normal to the flow (alpha = -90 deg), 2-D values
 CD_AIRFOIL_NORMAL = 1.69         # airfoil, flap 0 deg; Jordan et al. (1986), measured
@@ -102,10 +107,17 @@ def circle_rectangle_overlap(radius: float, x_min: float, x_max: float,
     return area
 
 
-def download_fraction(rotor_diameter_m: float, obstructions: list[Obstruction]) -> float:
-    """k = D_download / T for one rotor (TEMPORARY model, lower bound; see module docstring)."""
+def download_fraction(rotor_diameter_m: float, obstructions: list[Obstruction],
+                      method: str = "stagnation") -> float:
+    """k = D_download / T for one rotor (TEMPORARY model; see module docstring).
+
+    method="stagnation" (default): total-head model with the empirical factor LAMBDA_STAGNATION.
+    method="dynamic": local dynamic pressure only; a lower bound (v0.4.0 behaviour).
+    """
     if rotor_diameter_m <= 0:
         raise ValueError("diameter must be positive")
+    if method not in METHODS:
+        raise ValueError(f"method must be one of {METHODS}")
     r = rotor_diameter_m / 2.0
     a_disk = pi * r**2
     k = 0.0
@@ -113,7 +125,10 @@ def download_fraction(rotor_diameter_m: float, obstructions: list[Obstruction]) 
         kappa = wake_velocity_ratio(ob.z_m / r)
         r_wake = r * wake_radius_ratio(ob.z_m / r)
         a = circle_rectangle_overlap(r_wake, ob.x_min, ob.x_max, ob.y_min, ob.y_max)
-        k += ob.cd * kappa**2 * a / (4.0 * a_disk)
+        if method == "stagnation":
+            k += LAMBDA_STAGNATION * ob.cd * a / a_disk
+        else:
+            k += ob.cd * kappa**2 * a / (4.0 * a_disk)
     if k >= 1.0:
         raise ValueError(f"download fraction {k:.2f} >= 1: the rotor cannot lift itself")
     return k

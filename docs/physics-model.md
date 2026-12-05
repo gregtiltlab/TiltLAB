@@ -85,10 +85,10 @@ coefficients instead of one fixed FM.
 **Known gaps:** rotor-rotor interference, ground effect, control margin. Download on the
 wing and booms is covered by the optional model of section 2.1 (default off).
 
-### 2.1 Download (rotor wake on the airframe) — TEMPORARY
+### 2.1 Download (rotor wake on the airframe) — TEMPORARY, semi-empirical
 
 Module `download.py`; used through `Aircraft(download_fraction=k)`. Default k = 0, which
-reproduces the v0.2 results exactly.
+reproduces the earlier results exactly.
 
 The wake of a lift rotor blows down on the wing, booms and fuselage below it and pushes them
 down with a force D_dl. The rotors must then carry the weight plus the download:
@@ -98,52 +98,66 @@ down with a force D_dl. The rotors must then carry the weight plus the download:
 Hover power scales with T^(3/2) (section 2), so P / P(k=0) = (1 − k)^(−3/2). Example: k = 0.08
 costs 13 % hover power.
 
-**Download fraction from the geometry.** For each obstruction i (a flat strip: wing section, boom)
-the wake exerts a drag
-
-    D_i = C_d,i · ½ρ v(z_i)² · A_i
-
-with A_i the part of the strip inside the wake at depth z_i below the rotor plane, and C_d,i the
-drag coefficient of the section normal to the flow. With momentum theory T = 2ρA v_h²
-(section 2, v_h = hover induced velocity) the density and the thrust cancel:
-
-    k = Σ_i C_d,i · κ(z_i)² · A_i / (4 A),     κ(z) = v(z) / v_h
-
-So k depends only on the geometry, not on weight or altitude. That makes it a property of the design.
-
-**Wake velocity and radius.** Jordan et al. [12] fitted the contraction of a hovering rotor wake as
+**Wake radius and velocity.** Jordan et al. [12] fitted the contraction of a hovering rotor wake as
 
     r(z)/R = 0.707 / √(0.5 · (2 − e^(−n·z/R))),     n = 1.19706
 
 which gives r = R at the disk and r = R/√2 far below, the momentum-theory limit. Mass flow
 in the wake tube is constant (v·πr² = v_h·πR²), so
 
-    κ(z) = (R / r(z))² = 2 − e^(−n·z/R)
+    κ(z) = v(z)/v_h = (R / r(z))² = 2 − e^(−n·z/R)
 
-This runs from 1 at the disk to 2 in the far wake (momentum theory: the far-wake velocity is twice
-the disk velocity [1]). Cross-check: the classic vortex-cylinder model gives on the axis
-κ = 1 + (z/R)/√(1 + (z/R)²) [13]; at z = R both give 1.70.
+from 1 at the disk to 2 in the far wake [1]. Cross-check: the vortex-cylinder model gives on the
+axis κ = 1 + (z/R)/√(1 + (z/R)²) [13]; at z = R both give 1.70.
 
-**Section drag coefficients** (2-D, flow normal to the section):
-airfoil with flap at 0°: 1.69, measured; with 60° flap: 1.09; flat plate 1.98 [12];
-round tube at subcritical Reynolds number: about 1.2 [14].
+**Default method: total head ("stagnation", v0.4.1).** Below the disk, Bernoulli holds along every
+streamline (no energy is added there), and far downstream the static pressure is ambient and the
+velocity 2v_h. So every point in the wake carries the same total pressure
 
-**Assumptions:** uniform velocity across the wake at each depth (in reality the wake is strongest
-near 0.7–0.9 R and weak near the hub); no swirl; 2-D C_d for a short 3-D strip (overestimates);
-no "fountain" (upwash where the wakes of neighbouring rotors meet, it pushes up on the fuselage);
-no ground effect; the download does not change the rotor's own inflow. In a vertical climb the
-same k is used, although the wake velocity at the wing is then higher (more download); and the
-Transition placeholder (section 4) inherits it through the hover power.
+    p + ½ρv(z)² = p_∞ + ½ρ(2v_h)²  =  p_∞ + 2ρv_h²
 
-**Validation** (validation.md section D): against the XV-15 tiltrotor wing download [12]
-(13.2 % measured, flap 0°) the model gives 8.9 %, and 5.7 % against 8.5 % with 60° flap: it
-**underpredicts by about one third** in both cases. The model is therefore a **lower bound**.
-For comparison, Harris [15] uses a hover download factor T/W = 1.15 (k ≈ 0.13) in a tiltrotor design example.
+Close to the rotor the wake is slower, but its static pressure is above ambient by exactly the
+difference. A body that stops the jet feels the total head, whatever its depth z; the depth
+only sets how much of the body lies inside the contracting wake. For each strip i with area
+A_i(z) inside the wake and section drag coefficient C_d,i, with T = 2ρA v_h² (section 2):
 
-**Where k comes from in practice:** compute it with `download_fraction()` from a sketch of the
-layout, or use a value between 0.05 (rotors well clear of the wing, thin booms) and 0.15 (wing
-largely under the rotors). The hover gaps of the quadplanes in validation.md correspond to
-k ≈ 0.08–0.14.
+    D_i = λ · C_d,i · 2ρv_h² · A_i   ⇒   k = λ · Σ_i C_d,i · A_i(z_i) / A
+
+λ is **EMPIRICAL**: the 2-D C_d is measured in a wide free stream, with a large low-pressure wake
+behind the body. In a jet of finite width the flow escapes sideways and the pressure behind the
+body is closer to ambient, and the upper-surface pressure falls off from the stagnation line.
+λ = 0.69 is calibrated on the XV-15 rotor/wing data [12]: flap 0° and 60° both give 0.69, so λ does
+not depend on C_d there. Independent checks (validation.md section D1): 0.658-scale V-22, flap 67°
+[20]: 9.5 % predicted, 9.1–10.3 % measured; spacing test [20]: download falls when the wing moves
+down (wake contracts), +6 % / −6 % predicted against +9 % / −9 % measured at z/R = 0.22 / 0.66.
+
+**Lower-bound method: local dynamic pressure ("dynamic", v0.4.0).** Uses only ½ρv(z)²:
+
+    k = Σ_i C_d,i · κ(z_i)² · A_i / (4A)
+
+It ignores the static overpressure in the near wake. It underpredicts XV-15 by a third and predicts
+the wrong trend with depth (download rising with z). Kept for comparison: `method="dynamic"`.
+
+**Other methods in the literature.** McVeigh [21] uses the measured slipstream velocity at the
+wing and a radial power-series downwash; Felker & Light [20] use measured downwash with C_D ≈ 1.4 on
+chordwise-flow panels and ≈ 1.0 on spanwise (fountain) panels. Both need measured downwash, which a
+conceptual-design tool does not have. Felker & Light's method underpredicted XV-15 *flight* download
+by about 20 % at small flap angles.
+
+**Section drag coefficients** (2-D, flow normal to the section): airfoil with flap 0°: 1.69,
+measured; 60° flap: 1.09; flat plate 1.98 [12]; 67° flap: 1.12 [21]; round tube at subcritical
+Reynolds number: about 1.2 [14]. Deflecting a flap reduces download because the projected area and
+the drag coefficient both drop.
+
+**Assumptions and gaps:** uniform total head across the wake (true in momentum theory; real wakes
+have a weak core near the hub and swirl); λ from one full-scale geometry with Reynolds numbers near
+10⁶, applied to drone booms and wings at 10⁴–10⁵ (**not verified**; λ may differ for round tubes);
+no fountain where neighbouring wakes meet (it pushes *up* on the fuselage of a quadplane between
+the rotors), no spanwise flow, no ground effect; download does not change the rotor's own inflow;
+about 2 % thrust loss from recirculating flow (McVeigh [21], V-22) is not included. A rotor at the
+wing tip gets two thirds of the download of a centre-mounted rotor in [20]; the model gives one
+half (pure geometry), so spanwise flow matters. In a vertical climb the same k is used. For
+comparison, Harris [15] uses a hover download factor T/W = 1.15 (k ≈ 0.13) for a tiltrotor.
 
 ## 3. Vertical climb
 
@@ -674,3 +688,5 @@ wing in the slipstream during tiltwing cruise. Hover download on the wing is cov
 17. S. Kumar, *Helicopter Aerodynamics lecture notes*, chapter "Forward Flight" (accessed 2026-12-05). Glauert inflow with shaft tilt and profile power factor (1 + 3μ² + ⅜μ⁴). https://kumar-sumeet.github.io/HeliAeroNotes/Lectures/4_ForwardFlight/ForwardFlight.html — the same results are in Leishman [1], chapters 2 and 5.
 18. J. D. Anderson, *Fundamentals of Aerodynamics*, McGraw-Hill (any recent edition), chapter on finite wings: lift slope a = a₀/(1 + a₀/(π·e·AR)).
 19. M. K. Rwigema, "Propeller Blade Element Momentum Theory with Vortex Wake Deflection", 27th ICAS Congress, 2010, section 2.4.4. https://www.icas.org/icas_archive/ICAS2010/PAPERS/434.PDF
+20. F. F. Felker, J. S. Light, "Rotor/Wing Aerodynamic Interactions in Hover", NASA TM-88255, 1986 (AHS Annual Forum). https://ntrs.nasa.gov/citations/19860018588 (0.658-scale V-22 download, small-scale spacing tests, semi-empirical download method).
+21. M. A. McVeigh, "The V-22 Tilt-Rotor Large-Scale Rotor Performance/Wing Download Test and Comparison with Theory", 11th European Rotorcraft Forum, London, 1985, paper 97. https://dspace-erf.nlr.nl/server/api/core/bitstreams/365aba6d-8c8e-4669-b515-e8301911d4ae/content
