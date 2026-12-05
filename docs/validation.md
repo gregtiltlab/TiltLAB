@@ -118,10 +118,9 @@ quadplanes are worse than the pure quadrotor. The likely reasons, in order of im
    which TiltLab ignores in its current check.
 
 **Verdict:** with the defaults, TiltLab v0.2 underestimates quadplane hover power by about 10–20 %.
-Recommendation for v0.5 (not done here, to avoid clashing with the v0.3 work on the core modules):
-add an explicit installation factor, T_required = W · (1 + k_download), with k_download ≈ 0.05–0.10
-as a **TEMPORARY** default until better data exist, and keep FM for the isolated propeller. Until then,
-users who model a quadplane should use FM ≈ 0.5 rather than 0.6.
+Follow-up: an optional download model now exists, `Aircraft(download_fraction=k)` with
+T = W / (1 − k); see section D. Keep FM for the isolated propeller and put installation losses in k.
+Without it, use FM ≈ 0.5 rather than 0.6 for a quadplane.
 
 ## C. Wing-borne cruise
 
@@ -205,6 +204,64 @@ quadplanes. A tailsitter uses its large, low-pitch hover propellers for cruise t
 is low, and the 59 min includes vertical climbs to mapping altitude. This shows why a tailsitter
 model must not reuse quadplane cruise efficiencies.
 
+## D. Download model (added after the first issue of this report)
+
+Section B suggests that download is the main missing effect, so an optional download model was
+added (`tiltlab/download.py`, physics-model.md section 2.1). Default k = 0 keeps all earlier
+results unchanged.
+
+### D1. Check against the XV-15 tiltrotor [V9]
+
+Jordan et al. measured the download of an XV-15 rotor over its wing (isolated rotor and wing,
+no ground). Geometry from the same report: rotor radius 12.5 ft (from the tip speed 768.38 ft/s and
+0.1022 s per revolution), wing chord 5.25 ft, wing 4.67 ft below the rotor plane (z/R = 0.37).
+The wing is modelled as a strip from below the rotor axis inboard, beyond the wake edge.
+
+| Flap [deg] | Section C_d | Measured D/T | Model D/T | Error |
+|---|---|---|---|---|
+| 0 | 1.69 | 13.2 % | 8.9 % | -33 % |
+| 60 | 1.09 | 8.5 % | 5.7 % | -33 % |
+
+The model reproduces the effect of the flap (it scales with C_d) but misses a third of the
+download. Likely reasons: the real wake is fastest near 0.7–0.9 R, right where it hits the wing
+far from the nacelle, while the model uses one average velocity; the wake spreads along the wing
+surface after impact, which adds force; and the nacelle and fuselage are not included. The
+report's own vortex-ring method reached 14.4 %, so a non-uniform wake is the main fix if a later
+version needs better accuracy. **Use the model as a lower bound.**
+
+### D2. Which k would close the hover gap?
+
+With the rotor FM kept at 0.6, the download fraction that explains each measurement of section B
+follows from (1 − k)^1.5 = FM_needed / 0.6:
+
+| Case | FM needed | k needed |
+|---|---|---|
+| [V2] quadrotor, no wing | 0.58 | 2.8 % |
+| [V3, V4] Mathur & Atkins QuadPlane | 0.48 | 14.2 % |
+| [V5] Okulski & Ławryńczuk tandem wing (both wings under rotors) | 0.53 | 8.4 % |
+
+The order is physically sensible: almost nothing for the quadrotor without a wing, more for the
+quadplanes. The geometry of [V3] and [V5] is not published in enough detail to compute k
+directly, so this does not validate the model, it only shows that download of this size would
+explain the gap. Other losses (part-load ESC, control activity) are lumped in too.
+
+### D3. Generic quadplane layout (ASSUMED geometry)
+
+12 in lift rotor, 0.20 m wing chord, 20 mm round boom along the fuselage through the rotor axis.
+"Wing reaches into disk" = how far the wing edge lies inside the rotor circle, as a fraction of R.
+
+| Wing reaches into disk | z/R = 0.1 | z/R = 0.3 | z/R = 0.6 | Hover power factor (z/R = 0.3) |
+|---|---|---|---|---|
+| 0 % of R | 2.9 % | 3.7 % | 4.7 % | 1.058 |
+| 25 % of R | 5.5 % | 5.5 % | 5.5 % | 1.088 |
+| 50 % of R | 11.4 % | 12.4 % | 13.3 % | 1.219 |
+| 100 % of R | 26.4 % | 31.2 % | 36.6 % | 1.753 |
+
+Even a thin boom alone costs about 3–5 % of thrust (6–8 % of hover power). This is why commercial
+quadplanes place the lift rotors well in front of and behind the wing. Together with the XV-15
+result (model ≈ two thirds of reality), a default of **k ≈ 0.05–0.10 for a typical quadplane** is
+a reasonable TEMPORARY choice when the layout is not known yet.
+
 ## Uncertainty overview
 
 | Source of uncertainty | Effect |
@@ -230,7 +287,9 @@ much dirtier.
    airframe data.
 2. **v0.2 propulsion path.** Find a published aircraft that flies an APC propeller with UIUC data,
    or measure one propeller on a thrust stand.
-3. **Installation factor** for download (section B), with a source for small quadplanes.
+3. **Download on small quadplanes:** the model of section D is checked only against the full-size
+   XV-15. A thrust-stand test of one rotor above a wing section, at several distances, would
+   validate it at drone scale.
 4. **Best-range speed** with variable η_prop (known gap in physics-model.md section 5).
 
 ## References
@@ -243,3 +302,4 @@ much dirtier.
 - [V6] ArduPilot documentation, "MakeFlyEasy Striver Mini VTOL" (manufacturer specifications), https://ardupilot.org/plane/docs/common-makeflyeasy-striver-mini-vtol.html, accessed 2026-12-05.
 - [V7] DeltaQuad, "Vehicle specifications" (DeltaQuad Evo), https://docs.deltaquad.com/evo/vehicle-specifications and https://www.deltaquad.com/resources/technical-specifications, accessed 2026-12-05.
 - [V8] Wingtra, "WingtraOne Gen II Tech Specs" (distributor copy), https://www.duncan-parnell.com/media/sparsh/product_attachment/WingtraOne_Gen_II_Tech_Specs___Wingtra.pdf, accessed 2026-12-05.
+- [V9] D. E. Jordan, W. Patterson, D. R. Sandlin, "An Experimental and Analytical Method for Approximate Determination of the Tilt Rotor Research Aircraft Rotor/Wing Download", NASA CR-176870, 1986, https://ntrs.nasa.gov/citations/19860020297.

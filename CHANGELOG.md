@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased: hover download model
+
+- New: `tiltlab/download.py`, TEMPORARY geometric model of the rotor wake pushing down on wing and
+  booms (download fraction k from strips under the disk; wake contraction after Jordan et al. 1986).
+- New: `Aircraft(download_fraction=k)`; lift rotors carry T = W / (1 - k). Default 0 = unchanged results.
+- Docs: physics-model.md section 2.1; validation.md section D (XV-15 check: model is a lower bound,
+  about -33 %).
+- Example: examples/download_example.py. Tests: test_download.py.
+
 ## Unreleased: validation report (v0.4 roadmap item)
 
 - New: docs/validation.md compares TiltLab with published data (test-stand propeller data, three

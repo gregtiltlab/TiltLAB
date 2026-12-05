@@ -48,6 +48,7 @@ class Aircraft:
     avionics_power_w: float = 10.0
     altitude_m: float = 0.0
     delta_isa_k: float = 0.0
+    download_fraction: float = 0.0   # k = D_download / T in hover, see tiltlab/download.py
 
     def __post_init__(self):
         if (self.mass_kg is None) == (self.airframe_mass_kg is None):
@@ -56,6 +57,8 @@ class Aircraft:
             raise ValueError("mass budget needs battery.mass_kg")
         if self.lift_rotor is None and self.lift_propulsor is None:
             raise ValueError("give lift_rotor (v0.1 model) or lift_propulsor (v0.2 model)")
+        if not 0.0 <= self.download_fraction < 1.0:
+            raise ValueError("download_fraction must be in [0, 1)")
 
     # ------------------------------------------------------------ mass
 
@@ -94,12 +97,15 @@ class Aircraft:
 
     def hover_shaft_power(self) -> float:
         """v0.1 path: momentum theory + figure of merit."""
-        thrust_per_rotor = self.weight_n / self.n_lift_rotors
+        thrust_per_rotor = self.weight_n / (1.0 - self.download_fraction) / self.n_lift_rotors
         return self.n_lift_rotors * hover_power(thrust_per_rotor, self.lift_rotor, self.rho)
 
     def vtol_power(self, climb_rate_ms: float = 0.0) -> tuple[float, str, list[str]]:
-        """Battery power [W] on the lift rotors at a vertical climb rate (0 = hover)."""
-        t = self.weight_n / self.n_lift_rotors
+        """Battery power [W] on the lift rotors at a vertical climb rate (0 = hover).
+
+        Each rotor carries W / n plus its share of the download: T = W / (n (1 - k)).
+        """
+        t = self.weight_n / (1.0 - self.download_fraction) / self.n_lift_rotors
         if self.lift_propulsor is not None:
             op = self.lift_propulsor.operate(t, climb_rate_ms, self.rho, self.battery.nominal_voltage)
             p = self.n_lift_rotors * op.battery_power_w + self.avionics_power_w

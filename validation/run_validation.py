@@ -18,6 +18,8 @@ from math import pi, sqrt
 
 from tiltlab import Aircraft, Battery, Motor, Rotor, Wing
 from tiltlab.atmosphere import G, density
+from tiltlab.download import (CD_AIRFOIL_NORMAL, CD_ROUND_TUBE, Obstruction, download_fraction,
+                              hover_power_factor)
 from tiltlab.mission import Climb, Hover, Transition, run_mission
 from tiltlab.rotor import INCH
 
@@ -257,6 +259,54 @@ def case_wingtra():
 
 
 # =====================================================================================
+# D. Download model (tiltlab/download.py)
+# =====================================================================================
+
+FT = 0.3048
+# [V9] XV-15 tiltrotor, Jordan, Patterson & Sandlin (1986): rotor radius 12.5 ft (from tip speed
+# 768.38 ft/s and 0.1022 s per revolution), wing chord 5.25 ft, wing 4.67 ft below the rotor plane.
+# Measured hover download (isolated rotor + wing, H/D = inf) for flap angles 0 and 60 deg.
+XV15 = dict(radius_m=12.5 * FT, chord_m=5.25 * FT, z_m=4.67 * FT,
+            cases=[(0, 1.69, 0.132), (60, 1.09, 0.085)])
+
+
+def case_xv15():
+    rows = []
+    r, c, z = XV15["radius_m"], XV15["chord_m"], XV15["z_m"]
+    for flap, cd, k_meas in XV15["cases"]:
+        # The wing runs from below the rotor axis (nacelle) inboard, past the wake edge.
+        wing = Obstruction(x_min=0.0, x_max=3 * r, y_min=-c / 2, y_max=c / 2, z_m=z, cd=cd)
+        k = download_fraction(2 * r, [wing])
+        rows.append({"flap": flap, "cd": cd, "k_meas": k_meas, "k_pred": k, "err": pct(k, k_meas)})
+    return rows
+
+
+def k_needed(fm_needed: float, fm_model: float = FM_DEFAULT) -> float:
+    """Download fraction that explains FM_needed with the rotor FM kept at fm_model.
+
+    P ~ (W / (1 - k))^1.5 / FM, so (1 - k)^1.5 = FM_needed / FM_model.
+    """
+    return 1.0 - (fm_needed / fm_model) ** (2.0 / 3.0)
+
+
+def generic_quadplane_k(diameter_in: float, chord_m: float, overlap_frac: float, z_over_r: float,
+                        boom_d_m: float = 0.02) -> float:
+    """ASSUMED generic layout: boom along x through the rotor axis, wing chord along x.
+
+    overlap_frac = how far the wing reaches into the disk, as a fraction of the radius
+    (0 = wing edge just touches the disk edge, 1 = wing edge under the rotor axis).
+    """
+    r = diameter_in * INCH / 2.0
+    z = z_over_r * r
+    x_edge = r * (1.0 - overlap_frac)            # wing edge position, wing extends to +x
+    wing = Obstruction(x_min=x_edge, x_max=x_edge + chord_m, y_min=-10.0, y_max=10.0, z_m=z,
+                       cd=CD_AIRFOIL_NORMAL, name="wing")
+    boom = Obstruction(x_min=-2 * r, x_max=2 * r, y_min=-boom_d_m / 2, y_max=boom_d_m / 2, z_m=z,
+                       cd=CD_ROUND_TUBE, name="boom")
+    return download_fraction(2 * r, [wing, boom])
+
+
+# =====================================================================================
 # Report
 # =====================================================================================
 
@@ -303,6 +353,26 @@ def main() -> None:
     print("\nC3. WingtraOne (tailsitter, context only) [V8]")
     for r in case_wingtra():
         print(f"  usable {r['usable']:.0%}: average power {r['p_avg']:.0f} W, (L/D)*eta_total = {r['ld_eta']:.1f}")
+
+    print("\nD1. Download model vs XV-15 measurement [V9]")
+    print("| Flap [deg] | C_d | Measured D/T | Model D/T | Error |")
+    print("|---|---|---|---|---|")
+    for r in case_xv15():
+        print(f"| {r['flap']} | {r['cd']} | {r['k_meas']:.1%} | {r['k_pred']:.1%} | {r['err']:+.0f} % |")
+
+    print("\nD2. Download fraction that would explain the hover gap of section B (FM kept at 0.6)")
+    print("| Case | FM needed | k needed |")
+    print("|---|---|---|")
+    for r in case_hover():
+        print(f"| [{r['case'].key}] {r['case'].name} | {r['fm_needed']:.2f} | {k_needed(r['fm_needed']):.1%} |")
+
+    print("\nD3. Generic quadplane (ASSUMED layout): 12 in rotor, 0.20 m chord, 20 mm boom")
+    print("| Wing reaches into disk | z/R = 0.1 | z/R = 0.3 | z/R = 0.6 | hover power factor (z/R 0.3) |")
+    print("|---|---|---|---|---|")
+    for ov in (0.0, 0.25, 0.5, 1.0):
+        ks = [generic_quadplane_k(12, 0.20, ov, zr) for zr in (0.1, 0.3, 0.6)]
+        print(f"| {ov:.0%} of R | " + " | ".join(f"{k:.1%}" for k in ks)
+              + f" | {hover_power_factor(ks[1]):.3f} |")
 
 
 if __name__ == "__main__":
