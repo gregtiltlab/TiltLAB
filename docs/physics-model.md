@@ -80,8 +80,68 @@ coefficients instead of one fixed FM.
 **Assumption:** thrust is shared equally between the lift rotors and equals the aircraft weight
 (no download on the wing, no interference).
 
-**Known gaps:** rotor download on the wing/booms (typically several % extra thrust), rotor-rotor
-interference, ground effect, control margin.
+**Known gaps:** rotor-rotor interference, ground effect, control margin. Download on the
+wing and booms is covered by the optional model of section 2.1 (default off).
+
+### 2.1 Download (rotor wake on the airframe) — TEMPORARY
+
+Module `download.py`; used through `Aircraft(download_fraction=k)`. Default k = 0, which
+reproduces the v0.2 results exactly.
+
+The wake of a lift rotor blows down on the wing, booms and fuselage below it and pushes them
+down with a force D_dl. The rotors must then carry the weight plus the download:
+
+    T = W + D_dl,   k = D_dl / T   ⇒   T = W / (1 − k)
+
+Hover power scales with T^(3/2) (section 2), so P / P(k=0) = (1 − k)^(−3/2). Example: k = 0.08
+costs 13 % hover power.
+
+**Download fraction from the geometry.** For each obstruction i (a flat strip: wing section, boom)
+the wake exerts a drag
+
+    D_i = C_d,i · ½ρ v(z_i)² · A_i
+
+with A_i the part of the strip inside the wake at depth z_i below the rotor plane, and C_d,i the
+drag coefficient of the section normal to the flow. With momentum theory T = 2ρA v_h²
+(section 2, v_h = hover induced velocity) the density and the thrust cancel:
+
+    k = Σ_i C_d,i · κ(z_i)² · A_i / (4 A),     κ(z) = v(z) / v_h
+
+So k depends only on the geometry, not on weight or altitude. That makes it a property of the design.
+
+**Wake velocity and radius.** Jordan et al. [12] fitted the contraction of a hovering rotor wake as
+
+    r(z)/R = 0.707 / √(0.5 · (2 − e^(−n·z/R))),     n = 1.19706
+
+which gives r = R at the disk and r = R/√2 far below, the momentum-theory limit. Mass flow
+in the wake tube is constant (v·πr² = v_h·πR²), so
+
+    κ(z) = (R / r(z))² = 2 − e^(−n·z/R)
+
+This runs from 1 at the disk to 2 in the far wake (momentum theory: the far-wake velocity is twice
+the disk velocity [1]). Cross-check: the classic vortex-cylinder model gives on the axis
+κ = 1 + (z/R)/√(1 + (z/R)²) [13]; at z = R both give 1.70.
+
+**Section drag coefficients** (2-D, flow normal to the section):
+airfoil with flap at 0°: 1.69, measured; with 60° flap: 1.09; flat plate 1.98 [12];
+round tube at subcritical Reynolds number: about 1.2 [14].
+
+**Assumptions:** uniform velocity across the wake at each depth (in reality the wake is strongest
+near 0.7–0.9 R and weak near the hub); no swirl; 2-D C_d for a short 3-D strip (overestimates);
+no "fountain" (upwash where the wakes of neighbouring rotors meet, it pushes up on the fuselage);
+no ground effect; the download does not change the rotor's own inflow. In a vertical climb the
+same k is used, although the wake velocity at the wing is then higher (more download); and the
+Transition placeholder (section 4) inherits it through the hover power.
+
+**Validation** (validation.md section D): against the XV-15 tiltrotor wing download [12]
+(13.2 % measured, flap 0°) the model gives 8.9 %, and 5.7 % against 8.5 % with 60° flap: it
+**underpredicts by about one third** in both cases. The model is therefore a **lower bound**.
+For comparison, Harris [15] uses a hover download factor T/W = 1.15 (k ≈ 0.13) in a tiltrotor design example.
+
+**Where k comes from in practice:** compute it with `download_fraction()` from a sketch of the
+layout, or use a value between 0.05 (rotors well clear of the wing, thin booms) and 0.15 (wing
+largely under the rotors). The hover gaps of the quadplanes in validation.md correspond to
+k ≈ 0.08–0.14.
 
 ## 3. Vertical climb
 
@@ -366,3 +426,7 @@ determines cruise power, so the implied C_D0 is valid only together with the η_
 9. ISO 2533:1975, *Standard Atmosphere*.
 10. M. Drela, *First-Order DC Electric Motor Model*, MIT Aero & Astro, February 2007. https://web.mit.edu/drela/Public/web/qprop/motor1_theory.pdf
 11. B. W. McCormick, *Aerodynamics, Aeronautics, and Flight Mechanics*, 2nd ed., Wiley, 1995. Propeller coefficient definitions (recommended by the UIUC database).
+12. D. E. Jordan, W. Patterson, D. R. Sandlin, "An Experimental and Analytical Method for Approximate Determination of the Tilt Rotor Research Aircraft Rotor/Wing Download", NASA CR-176870, California Polytechnic State University, May 1986. https://ntrs.nasa.gov/citations/19860020297 (wake contraction eq. 26; 2-D section C_d at α = −90°; XV-15 download measurements).
+13. E. Branlard, A. R. Meyer Forsting, "Using a cylindrical vortex model to assess the induction zone in front of aligned and yawed rotors", Proceedings of EWEA Offshore 2015, eq. 13. https://core.ac.uk/download/43256204.pdf
+14. S. F. Hoerner, *Fluid-Dynamic Drag*, published by the author, 1965. Drag of circular cylinders at subcritical Reynolds number.
+15. F. D. Harris, *Tiltrotor Conceptual Design*, NASA/CR-2017-219474, 2017. Hover download factor 1.15. https://rotorcraft.arc.nasa.gov/Publications/files/Harris%20CR-2017-219474_Final.pdf
