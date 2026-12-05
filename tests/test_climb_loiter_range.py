@@ -205,8 +205,12 @@ def test_max_range_is_best_at_v_md_without_avionics():
 
 
 def test_avionics_load_shifts_best_range_speed_upwards():
-    # KNOWN LIMITATION of v0.1, documented by this test: with a constant avionics load
-    # the true best-range speed is ABOVE V_md (flying faster spends less time powering
-    # the avionics). Cruise(speed_ms=None) still uses V_md, so it is slightly sub-optimal.
+    # With a constant avionics load the true best-range speed is ABOVE V_md (flying faster
+    # spends less time powering the avionics). v0.1/v0.2 used V_md and were beaten by 16 m/s;
+    # since v0.3 the default speed is found numerically and is at least as good.
     ac = _ac(avionics_power_w=50.0)
-    assert max_cruise_range_m(ac, [], speed_ms=16.0) > max_cruise_range_m(ac, [])
+    v_md = 14.70   # sqrt(2 W / (rho S)) * (k / CD0)^(1/4) = 13.342 * 1.1018
+    assert ac.best_range_speed() > v_md * 1.02
+    best = max_cruise_range_m(ac, [])
+    for v in (14.7, 16.0, 17.0, 18.0):
+        assert best >= max_cruise_range_m(ac, [], speed_ms=v)
