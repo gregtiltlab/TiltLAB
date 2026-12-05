@@ -64,6 +64,19 @@ python examples/configuration_comparison.py # quadplane vs tiltrotor vs tiltwing
 pytest                                      # run the test suite
 ```
 
+### Web interface (prototype)
+
+```bash
+pip install -e ".[web]"            # adds Streamlit; the core still has no dependencies
+streamlit run webapp/app.py        # opens http://localhost:8501 in your browser
+```
+
+Choose the configuration, aircraft, battery and mission in the browser and see energy per
+segment, reserve, maximum range, warnings, the transition step by step, and a **sensitivity
+band** (pessimistic and optimistic values of figure of merit, C_D0 and propeller efficiency).
+Scenarios can be saved and loaded as JSON. It runs locally; nothing is uploaded. The UI uses the
+v0.1 rotor model only (no propeller data upload yet).
+
 ### A minimal mission in code
 
 ```python
@@ -236,6 +249,9 @@ examples/
   download_example.py        hover download estimate
 validation/
   run_validation.py  reproduces every number in docs/validation.md
+webapp/
+  app.py             Streamlit web interface (prototype)
+  scenario.py        scenario dict -> TiltLab objects -> results, sensitivity band (testable)
 tests/
   hand-checked physics tests; data/ holds SYNTHETIC files in UIUC format (not real propellers)
 ```
@@ -248,7 +264,7 @@ tests/
 | v0.2 | UIUC propeller data, motor model (Kv, R_m, I_0), ESC limits, mass budget | Done |
 | v0.3 | Physics-based transition model; tiltrotor and tiltwing configurations; numerical best-range speed; hover download | **Current** |
 | v0.4 | Validation report against published designs and wind-tunnel data | Started ([docs/validation.md](docs/validation.md)) |
-| v1.0 | Web interface | Planned |
+| v1.0 | Web interface | Prototype (`webapp/`) |
 
 The roadmap may change as the project learns from users. Ideas and requests are welcome as
 GitHub issues.

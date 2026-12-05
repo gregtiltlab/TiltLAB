@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased: web interface prototype (v1.0 direction)
+
+- New: `webapp/app.py`, Streamlit prototype: configuration, mass, rotors, wing, battery, mission
+  editor; results with energy per segment, reserve, max range, warnings, transition charts and a
+  sensitivity band (FM ±0.05, C_D0 ×0.9/×1.3, eta_prop ±0.05). Save/load scenario as JSON.
+- New: `webapp/scenario.py`, the UI-independent layer (plain dicts in and out). Core unchanged.
+- Optional dependency group `web` (Streamlit); the core package still has no dependencies.
+- Tests: tests/test_webapp.py (scenario layer; Streamlit not needed).
+
 ## 0.3.0
 
 ### Transition, tiltrotor, tiltwing, best-range speed
