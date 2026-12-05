@@ -321,3 +321,17 @@ def test_best_range_v02_beats_neighbouring_speeds():
     for dv in (-0.5, 0.5, 2.0):
         if v + dv > 1.2 * stall_speed(ac.weight_n, ac.wing, RHO):
             assert best >= max_cruise_range_m(ac, [], speed_ms=v + dv)
+
+
+def test_tilt_rate_ignores_idle_rotors():
+    """While thrust is below the threshold the tilt is free; the rate uses all elapsed time."""
+    from tiltlab.transition import TransitionPoint, _max_tilt_rate
+
+    def pt(v, tilt, thrust):
+        return TransitionPoint(v, -1.0, tilt, thrust, 0.0, 0.0, 0.0)
+    # 15 -> 14 -> 13 m/s at 1 m/s^2: 1 s per step. Idle at 14 m/s, pinned at 13 m/s.
+    flight = [pt(15, 0.0, 0.0), pt(14, 105.0, 1.0), pt(13, 105.0, 20.0)]
+    assert isclose(_max_tilt_rate(flight, 5.0), 105.0 / 2.0)
+    # Same points with all thrust significant: the jump happens in one second.
+    flight = [pt(15, 0.0, 30.0), pt(14, 105.0, 30.0), pt(13, 105.0, 30.0)]
+    assert isclose(_max_tilt_rate(flight, 5.0), 105.0)
