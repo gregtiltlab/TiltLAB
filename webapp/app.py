@@ -18,7 +18,7 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # run without installing
 from webapp.scenario import (DEFAULT_SCENARIO, SEGMENT_TYPES, UNCERTAINTY,  # noqa: E402
-                             run_scenario)
+                             propulsor_spec, rpm_from_filename, run_scenario)
 
 SERIES = "#257de0"     # single-series colour (validated reference palette, slot 1)
 SEGMENT_COLUMNS = ["type", "name", "duration_s", "height_m", "rate_ms", "distance_m",
@@ -34,6 +34,47 @@ def compute(scenario_json: str):
 
 def num(label, key, s, **kw):
     s[key] = st.number_input(label, value=float(s[key]), key=key, **kw)
+
+
+def propulsor_inputs(title: str, slot: str, s: dict, default_d: float):
+    """Upload UIUC files and enter motor constants; stores a propulsor_spec in s[slot]."""
+    spec = s.get(slot) or propulsor_spec(name=title, diameter_in=default_d)
+    st.markdown(f"**{title}**")
+    st.caption("UIUC Propeller Database files (not bundled; download them from "
+               "m-selig.ae.illinois.edu/props/propDB.html).")
+    f_static = st.file_uploader("Static file (*_static_*.txt)", type="txt", key=f"{slot}_static")
+    if f_static is not None:
+        spec["static_text"] = f_static.getvalue().decode("utf-8", "replace")
+        spec["name"] = f_static.name.split("_static")[0]
+    f_perf = st.file_uploader("Wind-tunnel files (*_<rpm>.txt), for climb/cruise", type="txt",
+                              accept_multiple_files=True, key=f"{slot}_perf")
+    if f_perf:
+        spec["performance"] = []
+        for f in f_perf:
+            rpm = rpm_from_filename(f.name)
+            if rpm is None:
+                st.warning(f"{f.name}: no RPM at the end of the file name; skipped.")
+                continue
+            spec["performance"].append({"rpm": rpm, "text": f.getvalue().decode("utf-8", "replace")})
+    loaded = "static ✓" if spec["static_text"] else "static missing"
+    st.caption(f"Loaded: {spec['name']} — {loaded}, {len(spec['performance'])} wind-tunnel table(s)")
+    spec["diameter_in"] = st.number_input("Propeller diameter [in]", value=float(spec["diameter_in"]),
+                                          min_value=1.0, step=0.5, key=f"{slot}_d")
+    spec["kv"] = st.number_input("Motor Kv [rpm/V]", value=float(spec["kv"]), min_value=1.0,
+                                 step=10.0, key=f"{slot}_kv")
+    spec["rm"] = st.number_input("Winding resistance R_m [Ω]", value=float(spec["rm"]),
+                                 min_value=0.0, step=0.01, format="%.3f", key=f"{slot}_rm")
+    spec["i0"] = st.number_input("No-load current I_0 [A]", value=float(spec["i0"]), min_value=0.0,
+                                 step=0.1, key=f"{slot}_i0")
+    spec["max_current"] = st.number_input("Motor current limit [A] (0 = none)",
+                                          value=float(spec["max_current"] or 0.0), min_value=0.0,
+                                          step=1.0, key=f"{slot}_imax") or None
+    spec["motor_mass_kg"] = st.number_input("Motor mass [kg] (used in mass budget, 0 = none)",
+                                            value=float(spec["motor_mass_kg"] or 0.0),
+                                            min_value=0.0, step=0.01, key=f"{slot}_mm") or None
+    spec["eta_esc"] = st.number_input("ESC efficiency", value=float(spec["eta_esc"]),
+                                      min_value=0.1, max_value=1.0, step=0.01, key=f"{slot}_esc")
+    s[slot] = spec
 
 
 # ---------------------------------------------------------------- inputs (sidebar)
@@ -77,6 +118,19 @@ with st.sidebar:
         if s["configuration"] == "quadplane":
             num("Cruise propeller diameter [in]", "cruise_prop_diameter_in", s, min_value=1.0, step=0.5)
             num("Cruise propeller FM (static)", "cruise_prop_fm", s, min_value=0.1, max_value=1.0, step=0.01)
+
+    with st.expander("Propulsion model"):
+        models = ["simple", "data"]
+        s["propulsion_model"] = st.radio(
+            "Model", models, index=models.index(s.get("propulsion_model", "simple")),
+            format_func=lambda m: {"simple": "Simple: FM + constant efficiencies",
+                                   "data": "Measured propeller data + motor model"}[m])
+        if s["propulsion_model"] == "data":
+            propulsor_inputs("Lift / tilting propeller", "lift_data", s, s["rotor_diameter_in"])
+            if s["configuration"] == "quadplane":
+                st.divider()
+                propulsor_inputs("Cruise propeller", "cruise_data", s, s["cruise_prop_diameter_in"])
+            st.caption("With data, the rotor diameter and FM under 'Rotors' are not used.")
 
     with st.expander("Wing"):
         num("Wing area S [m²]", "wing_area_m2", s, min_value=0.01, step=0.01)

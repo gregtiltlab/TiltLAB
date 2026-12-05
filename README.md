@@ -74,8 +74,10 @@ streamlit run webapp/app.py        # opens http://localhost:8501 in your browser
 Choose the configuration, aircraft, battery and mission in the browser and see energy per
 segment, reserve, maximum range, warnings, the transition step by step, and a **sensitivity
 band** (pessimistic and optimistic values of figure of merit, C_D0 and propeller efficiency).
-Scenarios can be saved and loaded as JSON. It runs locally; nothing is uploaded. The UI uses the
-v0.1 rotor model only (no propeller data upload yet).
+Scenarios can be saved and loaded as JSON. It runs locally; nothing is uploaded.
+Under **Propulsion model** you can switch to measured UIUC propeller files (upload the static and
+wind-tunnel files) plus the motor model (Kv, R_m, I_0). The **Design sweep** page varies one
+parameter (battery mass, wing area, rotor diameter, cruise speed) and explains the trade-off.
 
 ### A minimal mission in code
 
@@ -251,7 +253,8 @@ validation/
   run_validation.py  reproduces every number in docs/validation.md
 webapp/
   app.py             Streamlit web interface (prototype)
-  scenario.py        scenario dict -> TiltLab objects -> results, sensitivity band (testable)
+  scenario.py        scenario dict -> TiltLab objects -> results, sensitivity band, sweeps (testable)
+  pages/1_Design_sweep.py   one-parameter design sweeps with a short lesson each
 tests/
   hand-checked physics tests; data/ holds SYNTHETIC files in UIUC format (not real propellers)
 ```
