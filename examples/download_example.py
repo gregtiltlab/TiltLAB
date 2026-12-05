@@ -23,7 +23,8 @@ boom = Obstruction(x_min=-R, x_max=R, y_min=-0.0125, y_max=0.0125, z_m=z,
 k = download_fraction(D, [wing, boom])
 print(f"Download fraction k = {k:.1%}  ->  hover power x {hover_power_factor(k):.3f}")
 print(f"  boom only: {download_fraction(D, [boom]):.1%}, wing only: {download_fraction(D, [wing]):.1%}")
-print("  The model underpredicts measured download by about 1/3 (validation.md, section D1).")
+print("  Stagnation method, lambda calibrated on XV-15 (validation.md, section D1).")
+print(f"  Lower-bound 'dynamic' method: {download_fraction(D, [wing, boom], method='dynamic'):.1%}")
 
 for kk in (0.0, k):
     ac = Aircraft(mass_kg=5.2, n_lift_rotors=4, lift_rotor=Rotor.from_inches(15, figure_of_merit=0.6),

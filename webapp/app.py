@@ -114,7 +114,8 @@ with st.sidebar:
             help="0.5-0.7 for small propellers (physics-model.md section 2)")
         num("Tip speed [m/s] (guess)", "tip_speed_ms", s, min_value=10.0, step=5.0)
         num("Hover download fraction k", "download_fraction", s, min_value=0.0, max_value=0.5,
-            step=0.01, help="Share of rotor thrust lost on wing/booms below the rotors. 0 = ignore.")
+            step=0.01, help="Share of rotor thrust lost on wing/booms below the rotors. 0 = ignore. "
+                 "Typical quadplane 0.05-0.12 (validation.md section D).")
         if s["configuration"] == "quadplane":
             num("Cruise propeller diameter [in]", "cruise_prop_diameter_in", s, min_value=1.0, step=0.5)
             num("Cruise propeller FM (static)", "cruise_prop_fm", s, min_value=0.1, max_value=1.0, step=0.01)
