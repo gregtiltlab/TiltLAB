@@ -156,16 +156,32 @@ def _tiltwing_thrust(ac, v: float, tilt: float) -> float | None:
     def g(t):
         return _tiltwing_forces(ac, v, tilt, t)[1] - w
 
-    lo, hi = 0.0, 4.0 * w
-    if g(lo) > 1e-9 * w or g(hi) < 0:
+    a, b = 0.0, 4.0 * w
+    fa, fb = g(a), g(b)
+    if fa > 1e-9 * w or fb < 0:
         return None
-    for _ in range(45):
-        mid = 0.5 * (lo + hi)
-        if g(mid) < 0:
-            lo = mid
+    if fa >= 0:
+        return a
+    # Illinois method (regula falsi that halves the stale end): converges in ~6-10 force
+    # evaluations instead of 45 for bisection. The bracket [a, b] always holds the root.
+    side = 0
+    c = a
+    for _ in range(100):
+        c = (fa * b - fb * a) / (fa - fb)
+        fc = g(c)
+        if abs(fc) < 1e-10 * w or b - a < 1e-12 * w:
+            return c
+        if (fc > 0) == (fb > 0):
+            b, fb = c, fc
+            if side == -1:
+                fa *= 0.5
+            side = -1
         else:
-            hi = mid
-    return 0.5 * (lo + hi)
+            a, fa = c, fc
+            if side == +1:
+                fb *= 0.5
+            side = +1
+    return c
 
 
 # GUESS: the tiltwing may accelerate (or brake) up to this factor times the requested value.
@@ -200,7 +216,7 @@ def _tiltwing_candidates(ac, v: float, a_min: float, a_max: float, sign: float):
                 continue
             lo, hi, above_lo = grid[i], grid[i + 1], s0[1] > bound
             ok = True
-            for _ in range(40):
+            for _ in range(30):
                 mid = 0.5 * (lo + hi)
                 sm = state(mid)
                 if sm is None:
