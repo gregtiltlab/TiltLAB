@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tiltlab"
+version = "0.2.0"
+description = "Mission-level sizing and performance for electric VTOL drones"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools]
+packages = ["tiltlab"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

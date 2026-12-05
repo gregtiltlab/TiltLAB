@@ -1,0 +1,8 @@
+# SYNTHETIC test data in UIUC format. NOT a real propeller, NOT measured.
+# Linear C_T(J), C_P(J) chosen to resemble the shape of small fixed-pitch propeller data.
+J       CT       CP       eta
+0.100   0.0950   0.0500   0.190
+0.300   0.0750   0.0480   0.469
+0.500   0.0550   0.0440   0.625
+0.700   0.0350   0.0370   0.662
+0.900   0.0150   0.0250   0.540

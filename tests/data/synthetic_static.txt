@@ -1,0 +1,5 @@
+# SYNTHETIC test data in UIUC format. NOT a real propeller, NOT measured.
+# Constant coefficients so that results can be checked by hand.
+RPM    CT       CP
+2000   0.1000   0.0500
+8000   0.1000   0.0500
