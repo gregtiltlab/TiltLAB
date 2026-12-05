@@ -12,9 +12,11 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest"]
+web = ["streamlit>=1.40"]          # optional: prototype web interface (webapp/)
 
 [tool.setuptools]
 packages = ["tiltlab"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
