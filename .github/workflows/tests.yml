@@ -1,0 +1,36 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install (core has no dependencies; pytest only)
+        run: pip install -e ".[dev]"
+      - name: Unit tests
+        run: pytest -q
+      - name: Examples and case studies run without errors
+        run: |
+          python examples/quadplane_example.py > /dev/null
+          python examples/configuration_comparison.py > /dev/null
+          python examples/download_example.py > /dev/null
+          for f in case_studies/case_*.py; do python "$f" > /dev/null; done
+      - name: Validation report reproduces
+        run: python validation/run_validation.py > /dev/null

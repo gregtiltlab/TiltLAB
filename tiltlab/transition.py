@@ -285,6 +285,24 @@ def transition_point(ac, speed_ms: float, accel_ms2: float,
     return _fixed_wing_point(ac, speed_ms, accel_ms2)
 
 
+def _max_tilt_rate(flight_order: list[TransitionPoint], min_thrust_n: float) -> float:
+    """Largest tilt rate the actuator must deliver [deg/s], walking in flight order.
+
+    While the rotors give almost no thrust (below `min_thrust_n`, 10 % of the weight) their tilt
+    angle hardly matters for the force balance, so the actuator can move them during that time.
+    The rate is therefore measured between points where the thrust pins the tilt, using all the
+    time that passed in between. Without this rule, a back-transition that starts with idle rotors
+    shows a fake jump of ~100 deg in one speed step.
+    """
+    ref_tilt, ref_t, t, rate = flight_order[0].tilt_deg, 0.0, 0.0, 0.0
+    for p0, p1 in zip(flight_order, flight_order[1:]):
+        t += abs(p1.speed_ms - p0.speed_ms) * 0.5 * (1 / abs(p0.accel_ms2) + 1 / abs(p1.accel_ms2))
+        if p1.rotor_thrust_n >= min_thrust_n and t > ref_t:
+            rate = max(rate, abs(p1.tilt_deg - ref_tilt) / (t - ref_t))
+            ref_tilt, ref_t = p1.tilt_deg, t
+    return rate
+
+
 def transition_profile(ac, direction: str = "out", accel_ms2: float = 1.5,
                        v_end_ms: float | None = None, n_steps: int = 40) -> TransitionResult:
     """Integrate the transition between V = 0 and v_end (default 1.2 V_s)."""
@@ -311,10 +329,7 @@ def transition_profile(ac, direction: str = "out", accel_ms2: float = 1.5,
         x += 0.5 * (p0.speed_ms + p1.speed_ms) * dt
     if direction == "in":
         pts = pts[::-1]
-    max_rate = max((abs(p1.tilt_deg - p0.tilt_deg) /
-                    ((p1.speed_ms - p0.speed_ms) * 0.5 * (1 / abs(p0.accel_ms2) + 1 / abs(p1.accel_ms2)))
-                    for p0, p1 in zip(sorted(pts, key=lambda p: p.speed_ms),
-                                      sorted(pts, key=lambda p: p.speed_ms)[1:])), default=0.0)
+    max_rate = _max_tilt_rate(pts, 0.1 * ac.weight_n)
     seen, warnings = set(), []
     for p in pts:
         for w in p.warnings:

@@ -61,6 +61,7 @@ pip install -e ".[dev]"
 
 python examples/quadplane_example.py        # v0.1 models, no data needed
 python examples/configuration_comparison.py # quadplane vs tiltrotor vs tiltwing
+python case_studies/case_2_delivery.py      # worked case study (see case_studies/README.md)
 pytest                                      # run the test suite
 ```
 
@@ -251,6 +252,11 @@ examples/
   download_example.py        hover download estimate
 validation/
   run_validation.py  reproduces every number in docs/validation.md
+case_studies/
+  common.py          one 5 kg-class design as quadplane, tiltrotor and tiltwing (assumptions listed)
+  case_1_survey.py   long survey mission: range, reserve, which assumption decides the ranking
+  case_2_delivery.py hover-heavy delivery: deliveries per charge vs hover time and distance
+  case_3_transition.py transition at 0.75 / 1.5 / 3 m/s^2: energy, peak power, tilt rate, stall
 webapp/
   app.py             Streamlit web interface (prototype)
   scenario.py        scenario dict -> TiltLab objects -> results, sensitivity band, sweeps (testable)

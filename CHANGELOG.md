@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased: CI and worked case studies
+
+- New: GitHub Actions workflow `.github/workflows/tests.yml`: unit tests on Python 3.10 and 3.12,
+  examples, case studies and the validation script, on every push to main and every pull request.
+- New: `case_studies/`: one 5 kg-class design flown as quadplane, tiltrotor and tiltwing:
+  (1) survey mission with a sensitivity table, (2) delivery mission with deliveries per charge
+  vs hover time and distance, (3) transition at three accelerations. All configuration
+  differences are marked ASSUMED in `case_studies/common.py`.
+- Fixed: `max_tilt_rate_deg_s` no longer reports a fake jump while the rotors give almost no
+  thrust (back-transition start); see physics-model.md, tiltwing tilt schedule.
+- Tests: tests/test_case_studies.py and a tilt-rate test.
+
 ## Unreleased: download model v0.4.1 (total head)
 
 - Changed: `download_fraction()` now uses the total head of the wake (`method="stagnation"`, default)

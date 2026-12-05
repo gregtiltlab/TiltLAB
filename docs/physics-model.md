@@ -325,7 +325,11 @@ TiltLab walks through the transition in flight order (out: from hover at 90°, i
 0°) and takes at each speed the candidate **closest to the previous tilt**. This gives the most
 continuous tilt schedule the force balance allows. Where a branch ends, the tilt still has to
 change quickly; the result reports the largest tilt rate (`max_tilt_rate_deg_s`) so it can be
-compared with the tilt actuator (**not** enforced as a limit, **TEMPORARY**). Without a previous
+compared with the tilt actuator (**not** enforced as a limit, **TEMPORARY**). The rate is measured
+in flight order between points where the rotor thrust is at least 10 % of the weight (**GUESS**
+threshold); in between, the thrust is too small for its direction to matter, so the actuator may
+use that whole time: rate = |δ_j − δ_i| / (t_j − t_i) for consecutive "pinned" points i, j. This
+removes a fake ~100° jump at the start of a back-transition, where the rotors idle. Without a previous
 tilt (a single `transition_point` call) the candidate with the least energy per unit speed
 change, P/|a|, is taken.
 
