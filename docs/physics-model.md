@@ -210,9 +210,10 @@ between wing and rotor). Angles of attack are measured from the zero-lift line (
 airfoil is treated as a symmetric one shifted by α₀).
 
 **Slipstream.** The axial induced velocity on the axis of a uniformly loaded actuator disk at a
-distance z behind it is w(z) = v_i·(1 + z/√(z² + R²)): v_i at the disk, 2v_i far downstream
-[1, ch. 2; **source to verify**: the formula is standard potential-flow actuator-disk theory, but I
-have not checked the exact page]. TiltLab uses k_z = w/v_i at z = 0.5·R (`wing_rotor_distance_r`,
+distance z behind it is w(z) = v_i·(1 + z/√(z² + R²)): v_i at the disk, 2v_i far downstream.
+This is the potential-flow result for a uniformly loaded actuator disk; Rwigema [15], eq. (4.30),
+uses the same expression, s = a·[1 + x/√(x² + D²/4)], for the slipstream velocity of a propeller
+(checked 2026-12-05). It is exact on the axis only; off the axis the slipstream is less uniform. TiltLab uses k_z = w/v_i at z = 0.5·R (`wing_rotor_distance_r`,
 **GUESS**), k_z = 1.447. Continuity (hover-based, **TEMPORARY**) shrinks the slipstream diameter to
 D_s = D/√k_z. Immersed span fraction: f = min(1, n·D_s / b), b = √(AR·S).
 
@@ -239,12 +240,19 @@ Forces of each part: drag along the local flow, lift perpendicular to it, with d
 ½ρ|u|²·S_part. The rest of the aircraft: ½ρV²S·C_D0 backwards (conservative: C_D0 also contains
 the wing's own profile drag).
 
-**Solving.** Unknowns δ and T. For a given δ, T follows from the vertical balance (bisection). The
-horizontal residual F_x − m·a is scanned over δ = 0…105° in 1° steps and refined by bisection.
-The wing force is not monotonic past stall, so several δ can balance the forces; TiltLab takes
-the one with the least energy per unit of speed change, P/|a|. **TEMPORARY:** that choice is made
-per speed step, so the tilt schedule can jump between solution branches (a real controller follows
-a continuous schedule with a limited tilt rate).
+**Solving.** Unknowns δ and T. For a given δ, T follows from the vertical balance (bisection).
+For every δ = 0…105° (1° steps, plus the exact boundary tilts found by bisection) the resulting
+acceleration a(δ) = F_x/m is computed. Candidates are the tilts where |a| lies between the
+requested value and 2× it (**GUESS**: `TILTWING_ACCEL_RANGE`). The wing force is not monotonic
+past stall, so the candidates can form several separate tilt ranges ("branches").
+
+TiltLab walks through the transition in flight order (out: from hover at 90°, in: from cruise at
+0°) and takes at each speed the candidate **closest to the previous tilt**. This gives the most
+continuous tilt schedule the force balance allows. Where a branch ends, the tilt still has to
+change quickly; the result reports the largest tilt rate (`max_tilt_rate_deg_s`) so it can be
+compared with the tilt actuator (**not** enforced as a limit, **TEMPORARY**). Without a previous
+tilt (a single `transition_point` call) the candidate with the least energy per unit speed
+change, P/|a|, is taken.
 
 **Wing stall warning.** If a wing part is stalled while its dynamic pressure force ½ρ|u|²S_part
 exceeds 5 % of the weight, TiltLab warns `WING STALL`. This is a known tiltwing problem
@@ -276,7 +284,7 @@ distance (**TEMPORARY**).
 ### 4.6 What the transition model leaves out (summary)
 
 Altitude change (real transitions often climb or descend), pitch dynamics and control margins,
-tilt-rate limits, rotor download on the wing (quadplane, tiltrotor), wing-rotor interference for
+tilt-rate limits (only reported for the tiltwing), rotor download on the wing (quadplane, tiltrotor), wing-rotor interference for
 the quadplane and tiltrotor, rotor H-force, the low-speed induced-power bump, unequal thrust
 between front and rear rotors, motor/ESC transients. The model is meant for energy and peak-power
 estimates, not for control design.
@@ -552,3 +560,4 @@ needed]**), wing in the slipstream during tiltwing cruise.
 12. L. A. Viterna, D. C. Janetzke, *Theoretical and Experimental Power from Large Horizontal-Axis Wind Turbines*, NASA TM-82944, 1982. C_D,max = 1.11 + 0.018·AR and the flat-plate post-stall model (as used in NREL AirfoilPrep: https://forums.nrel.gov/t/using-viterna-method-in-airfoilprep/1283).
 13. S. Kumar, *Helicopter Aerodynamics lecture notes*, chapter "Forward Flight" (accessed 2026-12-05). Glauert inflow with shaft tilt and profile power factor (1 + 3μ² + ⅜μ⁴). https://kumar-sumeet.github.io/HeliAeroNotes/Lectures/4_ForwardFlight/ForwardFlight.html — the same results are in Leishman [1], chapters 2 and 5.
 14. J. D. Anderson, *Fundamentals of Aerodynamics*, McGraw-Hill (any recent edition), chapter on finite wings: lift slope a = a₀/(1 + a₀/(π·e·AR)).
+15. M. K. Rwigema, "Propeller Blade Element Momentum Theory with Vortex Wake Deflection", 27th ICAS Congress, 2010, section 2.4.4. https://www.icas.org/icas_archive/ICAS2010/PAPERS/434.PDF

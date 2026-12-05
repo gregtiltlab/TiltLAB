@@ -8,6 +8,8 @@
   propel in cruise. Tiltwing: wing in the rotor slipstream, wing aerodynamics up to 90 deg and beyond.
 - New: rotor in inclined flow (Glauert momentum theory + profile power growing with mu), for the
   v0.1 rotor model (`inclined_rotor_power`) and for propeller data (`Propulsor.operate_inclined`).
+- Tiltwing: candidates with |a| between the request and 2x it; the one closest to the previous
+  tilt is taken, for a continuous tilt schedule; the largest tilt rate is reported.
 - New: `transition_profile()` returns the step-by-step force balance (tilt, thrust, wing lift, power).
 - Fixed (known v0.2 gap): `Cruise(speed_ms=None)` and `max_cruise_range_m` now fly the numerical
   best-range speed (min battery power per metre, incl. avionics and speed-dependent efficiency)
@@ -18,7 +20,7 @@
   `Transition(15)` raises an error that points there.
 - Docs: physics-model.md sections 4 (transition), 5.2 (best-range speed), 6.6 (data in inclined flow)
   and 10 (configurations); references [12]-[14].
-- Tests: tests/test_transition.py (31 tests, hand-checked); the v0.1 test that documented the
+- Tests: tests/test_transition.py (32 tests, hand-checked); the v0.1 test that documented the
   V_md limitation now checks the fix.
 
 ## 0.2.0

@@ -211,7 +211,7 @@ def test_slipstream_geometry():
 
 def test_tiltwing_at_zero_speed_matches_tiltrotor():
     # In hover the wing is aligned with its own slipstream (alpha 0): no wing force
-    tw = transition_point(_ac("tiltwing"), 0.0, 1.5)
+    tw = transition_point(_ac("tiltwing"), 0.0, 1.5, prev_tilt_deg=90.0)   # coming from hover
     tr = transition_point(_ac("tiltrotor"), 0.0, 1.5)
     assert isclose(tw.tilt_deg, tr.tilt_deg, rel_tol=1e-6)
     assert isclose(tw.rotor_thrust_n, tr.rotor_thrust_n, rel_tol=1e-6)
@@ -225,6 +225,16 @@ def test_tiltwing_force_balance_holds():
         fx, fz, *_ = _tiltwing_forces(ac, v, radians(pt.tilt_deg), pt.rotor_thrust_n)
         assert isclose(fz, ac.weight_n, rel_tol=1e-4)
         assert isclose(fx, 5.0 * pt.accel_ms2, abs_tol=1e-3 * ac.weight_n)
+
+
+def test_tiltwing_tilt_schedule_is_continuous_and_rate_is_reported():
+    # Choosing the balance closest to the previous tilt keeps the schedule continuous where the
+    # physics allows; the largest tilt rate is reported so it can be compared with the actuator.
+    r = transition_profile(_ac("tiltwing"), "out", 1.5, n_steps=20)
+    steps = [abs(b.tilt_deg - a.tilt_deg) for a, b in zip(r.points, r.points[1:])]
+    assert max(steps) < 30.0
+    assert 0 < r.max_tilt_rate_deg_s < 60.0
+    assert all(1.5 * (1 - 1e-6) <= p.accel_ms2 <= 3.0 * (1 + 1e-6) for p in r.points)
 
 
 def test_tiltwing_wing_angle_in_slipstream_is_below_tilt():

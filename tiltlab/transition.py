@@ -56,6 +56,7 @@ class TransitionResult:
     distance_m: float
     v_end_ms: float
     warnings: list[str] = field(default_factory=list)
+    max_tilt_rate_deg_s: float = 0.0     # largest tilt change per second between speed steps
 
     @property
     def average_power_w(self) -> float:
@@ -73,7 +74,8 @@ class TransitionResult:
             lines.append(f"{p.speed_ms:6.1f}{p.accel_ms2:7.2f}{p.tilt_deg:7.1f}{p.rotor_thrust_n:8.1f}"
                          f"{p.cruise_thrust_n:7.1f}{p.wing_lift_n:8.1f}{p.power_w:8.0f}  {al}")
         lines.append(f"duration {self.duration_s:.1f} s, energy {self.energy_wh:.2f} Wh, "
-                     f"distance {self.distance_m:.0f} m, peak {self.peak_power_w:.0f} W")
+                     f"distance {self.distance_m:.0f} m, peak {self.peak_power_w:.0f} W, "
+                     f"max tilt rate {self.max_tilt_rate_deg_s:.0f} deg/s")
         return "\n".join(lines)
 
 
@@ -166,9 +168,10 @@ def _tiltwing_thrust(ac, v: float, tilt: float) -> float | None:
     return 0.5 * (lo + hi)
 
 
-# Upper limit of |a| relative to the request. 1.0 = fly the requested acceleration exactly, like
-# the other configurations. (Allowing more makes the P/|a| criterion always pick the limit.)
-TILTWING_ACCEL_RANGE = 1.0
+# GUESS: the tiltwing may accelerate (or brake) up to this factor times the requested value.
+# This freedom lets it follow a continuous tilt schedule instead of jumping between solution
+# branches of the force balance (physics-model.md 4.4).
+TILTWING_ACCEL_RANGE = 2.0
 
 
 def _tiltwing_candidates(ac, v: float, a_min: float, a_max: float, sign: float):
@@ -221,11 +224,14 @@ def _tiltwing_candidates(ac, v: float, a_min: float, a_max: float, sign: float):
     return out
 
 
-def _tiltwing_point(ac, v: float, a: float) -> TransitionPoint:
-    """Tilt and thrust for the requested acceleration. Several tilts can balance the forces (the
-    wing force is not monotonic past stall); the one with the least energy per unit speed
-    change, P/|a|, is chosen. If no tilt reaches the requested |a|, the request is lowered step
-    by step (warning)."""
+def _tiltwing_point(ac, v: float, a: float, prev_tilt: float | None = None) -> TransitionPoint:
+    """Tilt and thrust at speed v. Every tilt where the vertical forces balance and |a| lies
+    between the requested value and TILTWING_ACCEL_RANGE times it is a candidate.
+
+    Choice: the candidate closest to the tilt of the previous speed step (`prev_tilt`), so the
+    tilt schedule is as continuous as the physics allows. Without `prev_tilt`, the candidate
+    with the least energy per unit speed change, P/|a|. If no tilt reaches the requested |a|,
+    the request is lowered step by step (warning)."""
     sign = 1.0 if a >= 0 else -1.0
     a_req = abs(a)
     for k in range(10):
@@ -235,7 +241,11 @@ def _tiltwing_point(ac, v: float, a: float) -> TransitionPoint:
             break
     else:
         raise ValueError(f"tiltwing: no force balance found at {v:.1f} m/s")
-    _, tilt, t, a_eff, p, rpm, warns = min(cands, key=lambda c: c[0])
+    if prev_tilt is None:
+        choice = min(cands, key=lambda c: c[0])
+    else:
+        choice = min(cands, key=lambda c: (abs(c[1] - prev_tilt), c[0]))
+    _, tilt, t, a_eff, p, rpm, warns = choice
     _, _, lift, alpha, stall = _tiltwing_forces(ac, v, tilt, t)
     warns = list(warns)
     if k:
@@ -249,10 +259,13 @@ def _tiltwing_point(ac, v: float, a: float) -> TransitionPoint:
 
 # ---------------------------------------------------------------- whole transition
 
-def transition_point(ac, speed_ms: float, accel_ms2: float) -> TransitionPoint:
-    """Force balance and power at one speed, for a signed acceleration."""
+def transition_point(ac, speed_ms: float, accel_ms2: float,
+                     prev_tilt_deg: float | None = None) -> TransitionPoint:
+    """Force balance and power at one speed, for a signed acceleration.
+    prev_tilt_deg (tiltwing only): tilt at the previous step, to keep the schedule continuous."""
     if ac.configuration == "tiltwing":
-        return _tiltwing_point(ac, speed_ms, accel_ms2)
+        prev = None if prev_tilt_deg is None else radians(prev_tilt_deg)
+        return _tiltwing_point(ac, speed_ms, accel_ms2, prev)
     return _fixed_wing_point(ac, speed_ms, accel_ms2)
 
 
@@ -263,7 +276,16 @@ def transition_profile(ac, direction: str = "out", accel_ms2: float = 1.5,
         v_end_ms = 1.2 * stall_speed(ac.weight_n, ac.wing, ac.rho)
     a = accel_ms2 if direction == "out" else -accel_ms2
     speeds = [v_end_ms * i / n_steps for i in range(n_steps + 1)]
-    pts = [transition_point(ac, v, a) for v in speeds]
+    # Walk in flight order (out: 0 -> v_end, in: v_end -> 0) so each step knows the previous
+    # tilt; start from hover (90 deg) or from cruise attitude (0 deg).
+    order = speeds if direction == "out" else speeds[::-1]
+    prev = 90.0 if direction == "out" else 0.0
+    walked = []
+    for v in order:
+        pt = transition_point(ac, v, a, prev)
+        prev = pt.tilt_deg
+        walked.append(pt)
+    pts = walked if direction == "out" else walked[::-1]
     t = e = x = 0.0
     for p0, p1 in zip(pts, pts[1:]):
         dv = p1.speed_ms - p0.speed_ms
@@ -273,6 +295,10 @@ def transition_profile(ac, direction: str = "out", accel_ms2: float = 1.5,
         x += 0.5 * (p0.speed_ms + p1.speed_ms) * dt
     if direction == "in":
         pts = pts[::-1]
+    max_rate = max((abs(p1.tilt_deg - p0.tilt_deg) /
+                    ((p1.speed_ms - p0.speed_ms) * 0.5 * (1 / abs(p0.accel_ms2) + 1 / abs(p1.accel_ms2)))
+                    for p0, p1 in zip(sorted(pts, key=lambda p: p.speed_ms),
+                                      sorted(pts, key=lambda p: p.speed_ms)[1:])), default=0.0)
     seen, warnings = set(), []
     for p in pts:
         for w in p.warnings:
@@ -280,9 +306,9 @@ def transition_profile(ac, direction: str = "out", accel_ms2: float = 1.5,
             if key not in seen:
                 seen.add(key)
                 warnings.append(f"{w} (first at {p.speed_ms:.1f} m/s)")
-    reduced = [p for p in pts if abs(p.accel_ms2) < accel_ms2 * (1 - 1e-9)]
+    reduced = [p for p in pts if abs(p.accel_ms2) < accel_ms2 * (1 - 1e-6)]
     if reduced:
         warnings.append(f"|acceleration| below the requested {accel_ms2:g} m/s^2 at "
                         f"{len(reduced)} of {len(pts)} speeds (drag and {ac.max_back_tilt_deg:.0f} "
                         f"deg back tilt or force balance limit it)")
-    return TransitionResult(pts, t, e / 3600.0, x, v_end_ms, warnings)
+    return TransitionResult(pts, t, e / 3600.0, x, v_end_ms, warnings, max_rate)
