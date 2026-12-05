@@ -20,7 +20,7 @@ from tiltlab import Aircraft, Battery, Motor, Rotor, Wing
 from tiltlab.atmosphere import G, density
 from tiltlab.download import (CD_AIRFOIL_NORMAL, CD_ROUND_TUBE, Obstruction, download_fraction,
                               hover_power_factor)
-from tiltlab.mission import Climb, Hover, Transition, run_mission
+from tiltlab.mission import Climb, Hover, Transition, TransitionPlaceholder, run_mission
 from tiltlab.rotor import INCH
 
 RHO = density(0.0)          # ISA sea level; none of the sources give test-day density
@@ -189,8 +189,18 @@ ENDURANCE_CASES = [
 
 
 def _vtol_segments():
-    """ASSUMED minimal VTOL phases for a spec-sheet flight: 30 m up and down, two transitions."""
-    return [Climb(height_m=30, rate_ms=2.0), Transition(duration_s=15), Transition(duration_s=15),
+    """ASSUMED minimal VTOL phases for a spec-sheet flight: 30 m up and down, two transitions.
+
+    The report was made with the v0.2 placeholder transition (1.2 x hover, 15 s); it is kept here
+    so the published numbers stay reproducible. `_vtol_segments_v03` uses the v0.3 transition.
+    """
+    return [Climb(height_m=30, rate_ms=2.0), TransitionPlaceholder(duration_s=15),
+            TransitionPlaceholder(duration_s=15), Hover(duration_s=30)]
+
+
+def _vtol_segments_v03():
+    """Same phases with the physics-based v0.3 transition (accel 1.5 m/s^2, default)."""
+    return [Climb(height_m=30, rate_ms=2.0), Transition("out"), Transition("in"),
             Hover(duration_s=30)]
 
 

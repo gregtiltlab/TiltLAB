@@ -12,7 +12,7 @@ flight phase and tells you the current per phase, the energy used, the reserve l
 battery, and the maximum range. Every equation behind those numbers is written down, with its
 assumptions and sources, in [docs/physics-model.md](docs/physics-model.md).
 
-> **Status: v0.2, early development.** Low-fidelity, first-order methods that are not yet
+> **Status: v0.3, early development.** Low-fidelity, first-order methods that are not yet
 > validated against flight data. Use TiltLab for early design studies and learning, **not** for
 > flight-safety or certification decisions. Models that are known to be temporary are marked
 > as such in the code, in the output and in the documentation.
@@ -27,12 +27,12 @@ assumptions and sources, in [docs/physics-model.md](docs/physics-model.md).
 - **Open methodology.** Every formula is in [docs/physics-model.md](docs/physics-model.md) with
   its derivation, assumptions, limits and references. You should be able to check every number
   by hand. The tests in `tests/` do exactly that.
-- **Honest about uncertainty.** Placeholder models are labelled as placeholders (for example
-  the transition phase, see below), and the propulsion chain raises warnings such as
+- **Honest about uncertainty.** Temporary models and guessed inputs are labelled as such, and
+  the propulsion chain raises warnings such as
   `OVERVOLTAGE` or motor `OVERCURRENT` instead of silently returning a number.
 - **Pure Python, no dependencies.** The core runs on the Python standard library only.
 
-## What it computes (v0.2)
+## What it computes (v0.3)
 
 | Area | Model | Status |
 |---|---|---|
@@ -41,11 +41,12 @@ assumptions and sources, in [docs/physics-model.md](docs/physics-model.md).
 | Propellers | Static and wind-tunnel tables from the UIUC Propeller Database | Measured data, simple interpolation |
 | Motors | First-order DC motor model (Kv, R_m, I_0), after Drela | First-order |
 | ESC | Constant efficiency, voltage and current limits | First-order |
-| Cruise and loiter | Parabolic drag polar, best-range and best-endurance speeds | First-order |
-| Transition | 1.2 × hover power for a fixed time | **Placeholder** (proper model planned for v0.3) |
+| Cruise and loiter | Parabolic drag polar; best-range and best-endurance speeds found numerically (avionics load, variable efficiency) | First-order |
+| Transition | Quasi-steady force balance per speed step; rotor in inclined flow (Glauert); tiltwing wing in the slipstream | First-order, new in v0.3 |
+| Hover download | Rotor wake pushing down on wing and booms (`download_fraction`) | **Temporary** geometric model |
 | Battery | Constant voltage, usable fraction, C-rate check | First-order |
 | Mass | Mass budget: airframe + payload + battery + motors | Simple sum |
-| Configurations | Quadplane (separate lift rotors and cruise propeller) | Tiltrotor and tiltwing planned for v0.3 |
+| Configurations | Quadplane, tiltrotor, tiltwing (`Aircraft(configuration=...)`) | First-order, new in v0.3 |
 
 ## Quick start
 
@@ -59,6 +60,7 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 
 python examples/quadplane_example.py        # v0.1 models, no data needed
+python examples/configuration_comparison.py # quadplane vs tiltrotor vs tiltwing
 pytest                                      # run the test suite
 ```
 
@@ -74,15 +76,17 @@ aircraft = Aircraft(
     wing=Wing(area_m2=0.45, aspect_ratio=9.0, cd0=0.030, oswald=0.8, cl_max=1.3),
     battery=Battery(cells_series=6, capacity_ah=16.0, max_c_rate=3.0),   # 6S4P Li-ion
     eta_cruise_prop=0.65,
+    cruise_rotor=Rotor.from_inches(13, figure_of_merit=0.5),   # cruise prop at low speed (transition)
+    # configuration="tiltrotor",   # or "tiltwing"; default "quadplane"
 )
 
 mission = [
     Climb(height_m=30, rate_ms=2.0, name="Take-off climb"),
-    Transition(duration_s=15, name="Transition out"),
+    Transition("out", accel_ms2=1.5, name="Transition out"),
     Cruise(distance_m=15_000, name="Cruise out"),
     Loiter(duration_s=20 * 60, name="Survey loiter"),
     Cruise(distance_m=15_000, name="Cruise back"),
-    Transition(duration_s=15, name="Transition in"),
+    Transition("in", accel_ms2=1.5, name="Transition in"),
     Hover(duration_s=45, name="Landing hover"),
 ]
 
@@ -91,32 +95,36 @@ print(run_mission(aircraft, mission).table())
 
 ## Example output
 
-This is the real output of `examples/quadplane_example.py` (v0.2). The aircraft is illustrative,
+This is the real output of `examples/quadplane_example.py` (v0.3). The aircraft is illustrative,
 not a real product.
 
 ```text
 Segment              Time     Power   Current    Energy  Note
                       [s]       [W]       [A]      [Wh]
 Take-off climb         15       909      40.9       3.8
-Transition out         15       941      42.4       3.9  placeholder model
-Cruise out           1001       116       5.2      32.3  15.0 m/s
+Transition out         10       627      28.2       1.7  0-14.3 m/s, peak 904 W, 68 m flown
+Cruise out            978       119       5.3      32.2  15.3 m/s
 Survey loiter        1200       112       5.0      37.2  14.3 m/s
-Cruise back          1001       116       5.2      32.3  15.0 m/s
-Transition in          15       941      42.4       3.9  placeholder model
+Cruise back           978       119       5.3      32.2  15.3 m/s
+Transition in          10       372      16.7       1.1  14.3-0 m/s, peak 799 W, 80 m flown
 Landing hover          45       786      35.4       9.8
 ------------------------------------------------------------
-Total                                             123.2
+Total                                             118.1
 Usable battery energy: 301.9 Wh
-Reserve: 178.7 Wh (59%)
+Reserve: 183.9 Wh (61%)
 Mission feasible
+! |acceleration| below the requested 1.5 m/s^2 at 10 of 41 speeds (drag and 15 deg back tilt or force balance limit it) [Transition in]
 
-Max cruise range with the same VTOL phases: 130.4 km
+Max cruise range with the same VTOL phases: 132.9 km
 ```
 
-What to read from it: hover and climb draw **seven to eight times** the power of cruise. The
-90 seconds of vertical flight use about 21 Wh, roughly the same energy as 11 minutes of cruise.
+What to read from it: hover and climb draw about **seven times** the power of cruise. The
+80 seconds of vertical flight and transition use about 16 Wh, the energy of 8 minutes of cruise.
 That is why the size of the lift system, and not the wing, usually drives the battery and
-motor choices of a quadplane.
+motor choices of a quadplane. The transition itself is short (about 10 s each way) because the
+wing takes over the weight quickly; `tiltlab.transition_profile(aircraft, "out")` prints the
+force balance step by step. The back transition brakes more slowly than asked at high speed,
+because only drag can slow the aircraft while the wing still carries it.
 
 ## Using measured propeller data (UIUC)
 
@@ -190,36 +198,44 @@ TiltLab underestimates quadplane hover power by roughly 10–20 %.
 
 These are known and documented, not bugs to discover later:
 
-- **Transition** is a placeholder (1.2 × hover power for a fixed duration). A physics-based
-  transition model is the main goal of v0.3.
-- **Quadplane only.** Tiltrotor and tiltwing configurations, where the same rotors lift and
-  propel, come in v0.3.
-- **Best-range speed** is the minimum-drag speed V_md of the airframe. With speed-dependent
-  propeller and motor efficiency, the true best-range speed can differ.
-- **Propeller tables:** no interpolation between RPMs, no edgewise flow on lift rotors in
-  forward flight.
+- **Transition** is quasi-steady: no altitude change, no pitch dynamics or control margins,
+  no tilt-rate limit (the tiltwing reports its largest tilt rate), no download in transition.
+  Several inputs are guesses (default acceleration, tip speed, wing position behind the rotor).
+- **Tiltwing**: simple stall model (linear lift, then flat plate), no flaps; parts of the wing
+  can stall mid-transition, which TiltLab reports as `WING STALL`.
+- **Configurations**: all rotors equal and equally loaded; no mixed designs (tilting front
+  rotors plus fixed rear lift rotors), no tail-sitters.
+- **Propeller tables:** no interpolation between RPMs; edgewise flow on rotors is a
+  momentum-theory correction on top of axial data.
 - **Motor and ESC:** I_0, R_m and ESC efficiency are constant; no thermal model.
 - **Battery:** constant voltage, no voltage sag or temperature effects.
-- **Not validated** yet. Validation against published designs and wind-tunnel data is planned
-  for v0.4.
+- **Not validated** yet. A first comparison with published data is in
+  [docs/validation.md](docs/validation.md); the full validation is the v0.4 goal.
 
 ## Project structure
 
 ```
 tiltlab/
   atmosphere.py   ISA standard atmosphere (density vs altitude)
-  rotor.py        hover power from momentum theory + figure of merit (v0.1 model)
+  rotor.py        momentum theory + figure of merit; rotor in inclined flow (v0.3)
   propeller.py    UIUC propeller tables: loading, interpolation, operating point
   motor.py        first-order DC motor model (Kv, R_m, I_0)
   propulsion.py   propeller + motor + ESC chain, with limit warnings
-  aero.py         fixed-wing cruise: drag polar, power required, best-range speed
+  aero.py         drag polar, special speeds, wing at any angle of attack (tiltwing)
+  transition.py   transition force balance and energy (quadplane, tiltrotor, tiltwing)
+  download.py     TEMPORARY hover download model (rotor wake on wing and booms)
   battery.py      battery pack: usable energy, current, C-rate check
   mission.py      aircraft, mass budget, mission segments and energy budget
 docs/
   physics-model.md   every equation and assumption, with sources
+  validation.md      first comparison with published data
 examples/
   quadplane_example.py       v0.1 models, runs without data
   quadplane_v02_example.py   measured propeller data + motor model
+  configuration_comparison.py  quadplane vs tiltrotor vs tiltwing (v0.3)
+  download_example.py        hover download estimate
+validation/
+  run_validation.py  reproduces every number in docs/validation.md
 tests/
   hand-checked physics tests; data/ holds SYNTHETIC files in UIUC format (not real propellers)
 ```
@@ -229,9 +245,9 @@ tests/
 | Version | Content | Status |
 |---|---|---|
 | v0.1 | Physics core: atmosphere, momentum theory, drag polar, battery, mission energy budget | Done |
-| v0.2 | UIUC propeller data, motor model (Kv, R_m, I_0), ESC limits, mass budget | **Current** |
-| v0.3 | Physics-based transition model; tiltrotor and tiltwing configurations | Planned |
-| v0.4 | Validation report against published designs and wind-tunnel data | Planned |
+| v0.2 | UIUC propeller data, motor model (Kv, R_m, I_0), ESC limits, mass budget | Done |
+| v0.3 | Physics-based transition model; tiltrotor and tiltwing configurations; numerical best-range speed; hover download | **Current** |
+| v0.4 | Validation report against published designs and wind-tunnel data | Started ([docs/validation.md](docs/validation.md)) |
 | v1.0 | Web interface | Planned |
 
 The roadmap may change as the project learns from users. Ideas and requests are welcome as

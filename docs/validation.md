@@ -158,6 +158,12 @@ spent in cruise at the stated speed. Lift propeller sizes are not published and 
 (15 in for the Striver, 16 in for the Evo); the VTOL phases use only 6 % (Striver) and 4 % (Evo) of the
 usable energy, so this choice matters little: 12 in or 20 in instead changes the endurance by less than 2 %.
 
+These numbers were computed with the v0.2 **placeholder** transition (1.2 × hover power, 15 s),
+which `validation/run_validation.py` keeps (`TransitionPlaceholder`) so the report stays
+reproducible. With the physics-based v0.3 transition (accel 1.5 m/s², C_D0 = 0.04) the VTOL
+energy drops from 24.7 to 17.5 Wh (Striver) and from 34.0 to 23.8 Wh (Evo), below 1 % of the
+usable energy, so the conclusions of this section do not change.
+
 **MakeFlyEasy Striver** [V6]: 6.8 kg, span 2.10 m, S = 0.59 m² (AR 7.5), 19 m/s, 6S 22 Ah
 (488 Wh nominal, 85 % usable ASSUMED), claimed 107 min / 115 km. C_L = 0.51.
 
